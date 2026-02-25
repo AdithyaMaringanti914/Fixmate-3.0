@@ -1215,6 +1215,41 @@ def analyze_image():
     )
 
 
+@app.route("/feedback", methods=["POST"])
+def feedback():
+    data = request.get_json(force=True)
+    result = (data.get("result") or "unknown").strip()
+    solution_command = (data.get("solution_command") or "").strip()
+    solution_description = (data.get("solution_description") or "").strip()
+    if not solution_command:
+        return jsonify({"error": "solution_command required"}), 400
+
+    matched = session.get("matched_issue") or {}
+    user_error = session.get("user_error", "")
+    matched_problem = matched.get("problem", "")
+
+    try:
+        from db import log_fix_outcome, get_solution_success_rate  # type: ignore
+
+        log_fix_outcome(
+            user_problem=user_error,
+            matched_problem=matched_problem,
+            solution_command=solution_command,
+            solution_description=solution_description,
+            result=result,
+        )
+        new_rate = int(get_solution_success_rate(solution_command) * 100)
+        return jsonify(
+            {
+                "success": True,
+                "new_success_rate": new_rate,
+                "message": f"Thanks! Success rate updated to {new_rate}%",
+            }
+        )
+    except Exception as exc:
+        return jsonify({"error": f"feedback unavailable: {exc}"}), 500
+
+
 @app.route("/execute", methods=["POST"])
 def execute():
     data = request.get_json(force=True)
