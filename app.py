@@ -963,34 +963,60 @@ def _gemini_suggest_commands(user_error: str, problem: str, existing: List[dict]
 
 
 def load_exec_log() -> List[dict]:
-    if not EXEC_LOG_PATH.exists():
-        return []
     try:
-        return json.loads(EXEC_LOG_PATH.read_text(encoding="utf-8"))
+        from db import get_recent_command_logs  # type: ignore
+
+        return get_recent_command_logs(limit=5000)
     except Exception:
-        return []
+        if not EXEC_LOG_PATH.exists():
+            return []
+        try:
+            return json.loads(EXEC_LOG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return []
 
 
 def save_exec_log(entries: List[dict]) -> None:
-    EXEC_LOG_PATH.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        from db import init_db as _db_init  # type: ignore
+
+        _db_init()
+        return
+    except Exception:
+        EXEC_LOG_PATH.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def log_execution(user_problem: str, matched_problem: str, description: str, command: str, result: dict) -> None:
-    entries = load_exec_log()
-    entries.append({
-        "timestamp": datetime.now().isoformat(),
-        "user_problem": user_problem,
-        "matched_problem": matched_problem,
-        "solution_description": description,
-        "command_executed": command,
-        "execution_success": result.get("success", False),
-        "return_code": result.get("return_code", -1),
-        "output": result.get("output", ""),
-        "error": result.get("error", ""),
-        "simulation_mode": result.get("simulation_mode", False),
-        "session_id": request.remote_addr,
-    })
-    save_exec_log(entries)
+    try:
+        from db import log_command_execution  # type: ignore
+
+        log_command_execution(
+            user_problem=user_problem,
+            matched_problem=matched_problem,
+            description=description,
+            command=command,
+            result=result,
+            session_id=request.remote_addr or "",
+        )
+        return
+    except Exception:
+        entries = load_exec_log()
+        entries.append(
+            {
+                "timestamp": datetime.now().isoformat(),
+                "user_problem": user_problem,
+                "matched_problem": matched_problem,
+                "solution_description": description,
+                "command_executed": command,
+                "execution_success": result.get("success", False),
+                "return_code": result.get("return_code", -1),
+                "output": result.get("output", ""),
+                "error": result.get("error", ""),
+                "simulation_mode": result.get("simulation_mode", False),
+                "session_id": request.remote_addr,
+            }
+        )
+        save_exec_log(entries)
 
 
 def confidence_label(score: float) -> str:
@@ -1324,25 +1350,41 @@ def execute_all():
 
 @app.route("/logs")
 def logs():
-    entries = load_exec_log()
     limit = int(request.args.get("limit", 50))
-    entries = sorted(entries, key=lambda x: x.get("timestamp", ""), reverse=True)[:limit]
+    try:
+        from db import get_recent_command_logs  # type: ignore
+
+        entries = get_recent_command_logs(limit=limit)
+    except Exception:
+        entries = load_exec_log()
+        entries = sorted(entries, key=lambda x: x.get("timestamp", ""), reverse=True)[:limit]
     return jsonify({"success": True, "logs": entries, "total_count": len(entries)})
 
 
 @app.route("/stats")
 def stats():
-    entries = load_exec_log()
-    total = len(entries)
-    success = sum(1 for e in entries if e.get("execution_success"))
+    try:
+        from db import get_stats as db_get_stats, get_top_problems  # type: ignore
+
+        base = db_get_stats()
+        top = get_top_problems(limit=5)
+        total = int(base.get("total_executions", 0))
+        success = int(base.get("successful_executions", 0))
+        rate = float(base.get("success_rate", 0))
+    except Exception:
+        entries = load_exec_log()
+        total = len(entries)
+        success = sum(1 for e in entries if e.get("execution_success"))
+        rate = round((success / total * 100) if total else 0, 1)
+        top = []
     return jsonify({
         "success": True,
         "stats": {
             "total_executions": total,
             "successful_executions": success,
-            "success_rate": round((success / total * 100) if total else 0, 1),
+            "success_rate": rate,
             "recent_activity_24h": 0,
-            "most_common_problems": [],
+            "most_common_problems": top,
             "ai_mode": _get_ai_mode(),
         },
     })
