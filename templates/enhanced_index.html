@@ -1053,7 +1053,6 @@ Examples:
         document.addEventListener('DOMContentLoaded', function() {
             setupEventListeners();
             checkSystemHealth();
-            loadPluginInfo();
             loadStats();
             loadSystemInfo();
             addLogEntry('SYSTEM', 'Interface loaded successfully', 'INFO');
@@ -1070,10 +1069,6 @@ Examples:
             // Main buttons
             document.getElementById('analyzeBtn').addEventListener('click', analyzeIssue);
             document.getElementById('clearBtn').addEventListener('click', clearInput);
-            
-            // Plugin management
-            document.getElementById('refreshPluginsBtn').addEventListener('click', loadPluginInfo);
-            document.getElementById('autoSelectBtn').addEventListener('click', autoSelectPlugin);
             
             // Example buttons
             document.querySelectorAll('.example-btn').forEach(btn => {
@@ -1113,7 +1108,6 @@ Examples:
             });
 
             // Tab switching
-            document.getElementById('plugins-tab').addEventListener('shown.bs.tab', loadPluginInfo);
             document.getElementById('system-tab').addEventListener('shown.bs.tab', loadSystemInfo);
         }
 
