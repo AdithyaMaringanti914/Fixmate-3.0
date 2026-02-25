@@ -1,7 +1,14 @@
+import os
 import threading
 from typing import List, Tuple
 
 import numpy as np
+
+# Keep sentence-transformers on the PyTorch path and reduce noisy TF startup logs.
+os.environ.setdefault("TRANSFORMERS_NO_TF", "1")
+os.environ.setdefault("USE_TF", "0")
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
 _MODEL = None
 _MODEL_LOCK = threading.Lock()
