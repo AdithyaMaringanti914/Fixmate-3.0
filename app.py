@@ -378,16 +378,11 @@ class _TTLCache:
 
 
 _ISSUES_CACHE: dict[str, object] = {"mtime": None, "data": None}
-_GEMINI_CHOOSE_CACHE = _TTLCache(max_entries=256, ttl_seconds=300)
 _GEMINI_SUGGEST_CACHE = _TTLCache(max_entries=256, ttl_seconds=300)
 
 
 def _gemini_model_name() -> str:
     return os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-
-
-def _choose_cache_key(user_error: str, problems: List[str]) -> tuple:
-    return (_gemini_model_name(), _normalize_text(user_error), _hash_texts(problems))
 
 
 def _suggest_cache_key(user_error: str, problem: str, existing: List[dict]) -> tuple:
@@ -835,58 +830,6 @@ def claude_generate_fixes(user_problem: str, system_context: dict | None = None)
     except Exception as exc:
         app.logger.error("Claude fallback failed: %s", exc)
         return []
-
-
-def _gemini_choose_problem(user_error: str, issues: List[dict]) -> Tuple[dict | None, float, str | None]:
-    model, err = _get_gemini_model()
-    if err:
-        _log_gemini_debug("choose_problem model_error", err)
-        return None, 0.0, err
-
-    problems = [issue.get("problem", "").strip() for issue in issues if issue.get("problem")]
-    if not problems:
-        return None, 0.0, "No problem statements available"
-
-    cache_key = _choose_cache_key(user_error, problems)
-    cached_index = _GEMINI_CHOOSE_CACHE.get(cache_key)
-    if isinstance(cached_index, int) and 1 <= cached_index <= len(problems):
-        app.logger.info("ANALYZE: gemini choose cache hit (%s)", cached_index)
-        selected_problem = problems[cached_index - 1]
-        issue_by_problem = {issue.get("problem"): issue for issue in issues}
-        return issue_by_problem.get(selected_problem), 0.0, None
-
-    problem_lines = "\n".join(f"{i + 1}|{p}" for i, p in enumerate(problems))
-    prompt = (
-        "Return only the number (1-" + str(len(problems)) + ") of the best matching problem.\n"
-        "No other text.\n"
-        f"Issue: {user_error}\n"
-        "Problems:\n"
-        f"{problem_lines}\n"
-    )
-    _log_gemini_debug("choose_problem prompt", prompt)
-
-    response, request_error = _gemini_generate_content(
-        model, prompt, {"temperature": 0.0, "max_output_tokens": 256}, "choose_problem" 
-    )
-    if request_error:
-        return None, 0.0, request_error
-
-    response_text = _get_response_text(response, "choose_problem")
-    if not response_text:
-        return None, 0.0, "Gemini response was empty"
-    _log_gemini_debug("choose_problem response", response_text)
-    problem_index = _extract_first_int(response_text, len(problems))
-    if problem_index is None:
-        _log_gemini_debug("choose_problem parse_error", response_text)
-        return None, 0.0, "Gemini did not return a valid problem index"
-
-    _GEMINI_CHOOSE_CACHE.set(cache_key, problem_index)
-    app.logger.info("ANALYZE: gemini problem index: %s", problem_index)
-    selected_problem = problems[problem_index - 1]
-    confidence_value = 0.0
-
-    issue_by_problem = {issue.get("problem"): issue for issue in issues}
-    return issue_by_problem.get(selected_problem), confidence_value, None
 
 
 def _gemini_suggest_commands(user_error: str, problem: str, existing: List[dict]) -> Tuple[List[dict], str | None]:

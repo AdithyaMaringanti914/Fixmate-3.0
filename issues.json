@@ -1269,23 +1269,6 @@
     ]
   },
   {
-    "problem": "Software Protection service not running blocking activation",
-    "solutions": [
-      {
-        "command": "sc config sppsvc start= auto",
-        "description": "Configure the Software Protection service to start automatically."
-      },
-      {
-        "command": "net start sppsvc",
-        "description": "Start the Software Protection service to enable activation."
-      },
-      {
-        "command": "slmgr /ato",
-        "description": "Retry activation after ensuring the protection service is running."
-      }
-    ]
-  },
-  {
     "problem": "Windows activation fails after hardware change",
     "solutions": [
       {

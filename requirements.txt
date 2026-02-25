@@ -1,9 +1,8 @@
-flask
-numpy
-scikit-learn
-google-generativeai
-python-dotenv
-psutil
-sentence-transformers
-anthropic
-requests
+flask==3.0.3
+numpy==2.3.2
+google-generativeai==0.8.5
+python-dotenv==1.1.1
+psutil==5.9.8
+sentence-transformers==5.1.0
+anthropic==0.84.0
+requests==2.32.5
