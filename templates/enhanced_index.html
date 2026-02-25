@@ -11,31 +11,55 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
     <style>
+        /* ── CSS Custom Properties ─────────────────────────────────────── */
         :root {
-            --primary-color: #2563eb;
-            --success-color: #059669;
-            --warning-color: #d97706;
-            --danger-color: #dc2626;
+            --primary-color:  #3b82f6;
+            --claude-color:   #8b5cf6;
+            --gemini-color:   #06b6d4;
+            --success-color:  #10b981;
+            --warning-color:  #f59e0b;
+            --danger-color:   #f43f5e;
+            --text-primary:   #f8fafc;
+            --text-muted:     #94a3b8;
+            --surface-bg:     rgba(15, 23, 42, 0.85);
+            --surface-border: rgba(255, 255, 255, 0.08);
+            --input-bg:       #1e293b;
+            --input-border:   #334155;
         }
 
+        /* ── Base ──────────────────────────────────────────────────────── */
         body {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
             min-height: 100vh;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: var(--text-primary);
         }
 
+        /* ── Cards / Panels ────────────────────────────────────────────── */
         .main-card {
-            background: rgba(255, 255, 255, 0.95);
-            backdrop-filter: blur(10px);
+            background: var(--surface-bg);
+            border: 1px solid var(--surface-border);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
             border-radius: 20px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
         }
 
+        /* Bootstrap card override for System Status tab */
+        .card {
+            background: rgba(30, 41, 59, 0.9);
+            border: 1px solid var(--surface-border);
+            color: var(--text-primary);
+        }
+        .card-title { color: var(--text-primary); }
+
+        /* ── Header ────────────────────────────────────────────────────── */
         .header-section {
-            background: linear-gradient(135deg, var(--primary-color), #1e40af);
-            color: white;
+            background: linear-gradient(135deg, #1d4ed8 0%, #0f172a 100%);
+            color: var(--text-primary);
             border-radius: 20px 20px 0 0;
             padding: 2rem;
+            border-bottom: 1px solid var(--surface-border);
         }
 
         .status-indicators {
@@ -45,28 +69,34 @@
         }
 
         .status-badge {
-            background: rgba(255, 255, 255, 0.2);
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.12);
             padding: 0.5rem 1rem;
             border-radius: 20px;
             font-size: 0.9rem;
+            color: var(--text-primary);
         }
 
+        /* ── Plugin cards ──────────────────────────────────────────────── */
         .plugin-card {
-            background: white;
+            background: rgba(30, 41, 59, 0.8);
+            border: 1px solid var(--surface-border);
             border-radius: 10px;
             padding: 1rem;
             margin: 0.5rem 0;
             border-left: 4px solid var(--primary-color);
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            transition: all 0.2s ease;
         }
 
         .plugin-active {
             border-left-color: var(--success-color);
-            background: linear-gradient(135deg, #f0f9ff, #e0f2fe);
+            background: rgba(16, 185, 129, 0.08);
         }
 
+        /* ── Benchmark / misc panels ───────────────────────────────────── */
         .benchmark-results {
-            background: #f8f9fa;
+            background: rgba(15, 23, 42, 0.8);
+            border: 1px solid var(--surface-border);
             border-radius: 10px;
             padding: 1rem;
             margin-top: 1rem;
@@ -74,6 +104,7 @@
             overflow-y: auto;
         }
 
+        /* ── Stats metric cards (Task 4) ───────────────────────────────── */
         .performance-metrics {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -82,54 +113,150 @@
         }
 
         .metric-card {
-            background: white;
-            border-radius: 8px;
-            padding: 1rem;
+            position: relative;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid transparent;
+            border-radius: 12px;
+            padding: 1.2rem 1rem;
             text-align: center;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
+            background-clip: padding-box;
+            transition: all 0.25s ease;
+            overflow: hidden;
+        }
+
+        /* Decorative icon in top-right corner */
+        .metric-card::before {
+            content: attr(data-icon);
+            font-family: 'Font Awesome 6 Free';
+            font-weight: 900;
+            position: absolute;
+            top: 6px;
+            right: 10px;
+            font-size: 2rem;
+            opacity: 0.08;
+            color: var(--primary-color);
+            pointer-events: none;
+        }
+
+        /* Gradient border simulation */
+        .metric-card::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 12px;
+            padding: 1px;
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.4), rgba(139, 92, 246, 0.2));
+            -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+            -webkit-mask-composite: xor;
+            mask-composite: exclude;
+            pointer-events: none;
+        }
+
+        .metric-card:hover {
+            box-shadow: 0 0 20px rgba(59, 130, 246, 0.25), 0 4px 16px rgba(0, 0, 0, 0.4);
+            transform: translateY(-2px);
         }
 
         .metric-value {
-            font-size: 1.5rem;
-            font-weight: bold;
+            font-size: 1.75rem;
+            font-weight: 800;
             color: var(--primary-color);
+            line-height: 1;
+            margin-bottom: 0.25rem;
         }
 
         .metric-label {
-            font-size: 0.9rem;
-            color: #666;
+            font-size: 0.82rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        /* ── Input fields ──────────────────────────────────────────────── */
+        .error-input,
+        .form-control,
+        .form-select {
+            background: var(--input-bg) !important;
+            border: 1px solid var(--input-border) !important;
+            color: var(--text-primary) !important;
+            border-radius: 10px;
+            transition: all 0.2s ease;
         }
 
         .error-input {
-            border-radius: 15px;
-            border: 2px solid #e2e8f0;
+            border-radius: 15px !important;
+            border-width: 2px !important;
             min-height: 120px;
-            transition: all 0.3s ease;
         }
 
-        .error-input:focus {
-            border-color: var(--primary-color);
-            box-shadow: 0 0 0 0.25rem rgba(37, 99, 235, 0.25);
+        .form-control::placeholder,
+        .error-input::placeholder {
+            color: #64748b;
         }
 
+        .error-input:focus,
+        .form-control:focus,
+        .form-select:focus {
+            border-color: var(--primary-color) !important;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2) !important;
+            background: var(--input-bg) !important;
+            color: var(--text-primary) !important;
+            outline: none;
+        }
+
+        /* ── Solution card outer wrapper ───────────────────────────────── */
         .solution-card {
             border-left: 5px solid var(--success-color);
-            background: linear-gradient(135deg, #f0f9ff, #e0f2fe);
+            background: rgba(16, 185, 129, 0.06);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+            border-left-width: 5px;
             border-radius: 15px;
             padding: 1.5rem;
             margin: 1rem 0;
             animation: slideIn 0.5s ease-out;
         }
 
+        /* ── Solution items (Task 5) ───────────────────────────────────── */
         .solution-item {
-            background: white;
+            background: rgba(15, 23, 42, 0.7);
             border-radius: 10px;
             padding: 1rem;
             margin: 0.5rem 0;
-            border-left: 4px solid var(--primary-color);
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            border-left: 3px solid var(--primary-color);
+            border-top: 1px solid var(--surface-border);
+            border-right: 1px solid var(--surface-border);
+            border-bottom: 1px solid var(--surface-border);
+            transition: all 0.2s ease;
         }
 
+        .solution-item:hover {
+            background: rgba(30, 41, 59, 0.9);
+            transform: translateX(2px);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        /* Source-based left-border color for solution items */
+        .solution-item.source-claude   { border-left-color: var(--claude-color); }
+        .solution-item.source-gemini   { border-left-color: var(--gemini-color); }
+        .solution-item.source-database { border-left-color: var(--primary-color); }
+
+        /* Terminal-style code block inside solution items */
+        .solution-item code.small {
+            display: block;
+            background: #0d1117;
+            color: #3fb950;
+            font-family: 'Courier New', 'Consolas', monospace;
+            font-size: 0.82rem;
+            padding: 0.6rem 0.9rem;
+            border-radius: 6px;
+            border: 1px solid #30363d;
+            margin-bottom: 0.5rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        /* ── Animations ────────────────────────────────────────────────── */
         @keyframes fadeInUp {
             from { opacity: 0; transform: translateY(16px); }
             to   { opacity: 1; transform: translateY(0); }
@@ -138,122 +265,412 @@
             0%   { background-position: -400px 0; }
             100% { background-position: 400px 0; }
         }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes spin {
+            0%   { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        /* ── Analyze button loading animation (Task 3) ─────────────────── */
+        @keyframes dotCycle {
+            0%   { content: '.  '; }
+            33%  { content: '.. '; }
+            66%  { content: '...'; }
+            100% { content: '.  '; }
+        }
+
+        @keyframes pulseRing {
+            0%   { box-shadow: 0 0 0 0   rgba(59, 130, 246, 0.55), 0 0 20px rgba(59, 130, 246, 0.3); }
+            70%  { box-shadow: 0 0 0 12px rgba(59, 130, 246, 0), 0 0 20px rgba(59, 130, 246, 0.3); }
+            100% { box-shadow: 0 0 0 0   rgba(59, 130, 246, 0), 0 0 20px rgba(59, 130, 246, 0.3); }
+        }
+
+        #analyzeBtn.is-loading {
+            pointer-events: none;
+            opacity: 0.85;
+            animation: pulseRing 1.2s ease-out infinite;
+        }
+
+        /* Hide the inner text when loading; show "Analyzing" via pseudo */
+        #analyzeBtn.is-loading .btn-label-text {
+            visibility: hidden;
+            position: absolute;
+        }
+
+        #analyzeBtn.is-loading::after {
+            content: 'Analyzing.  ';
+            display: inline-block;
+            white-space: pre;
+            animation: dotCycle 1.2s steps(1, end) infinite;
+            font-weight: 600;
+        }
+
+        /* ── Skeleton ──────────────────────────────────────────────────── */
         .skeleton {
-            background: linear-gradient(90deg, #2a2a2a 25%, #3a3a3a 50%, #2a2a2a 75%);
+            background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
             background-size: 400px 100%;
             animation: shimmer 1.4s infinite;
             border-radius: 6px;
             height: 14px;
             margin-bottom: 8px;
         }
-        .skeleton-card { padding: 16px; border: 1px solid #333; border-radius: 8px; margin-bottom: 10px; }
-        .ai-activity-log { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 0.78rem; max-height: 220px; overflow-y: auto; padding: 12px; }
-        .ai-log-entry { border-bottom: 1px solid #21262d; padding: 6px 0; color: #8b949e; }
-        .ai-log-entry:last-child { border-bottom: none; }
-        .ai-log-entry .log-time { color: #388bfd; }
-        .ai-log-entry .log-source { color: #3fb950; }
-        .ai-log-entry .log-claude { color: #bc8cff; }
-        .ai-log-entry .log-fallback { color: #f78166; }
-        @keyframes slideIn {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
+        .skeleton-card {
+            padding: 16px;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            margin-bottom: 10px;
         }
 
+        /* ── AI Activity Log ───────────────────────────────────────────── */
+        .ai-activity-log {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.78rem;
+            max-height: 220px;
+            overflow-y: auto;
+            padding: 12px;
+        }
+        .ai-log-entry { border-bottom: 1px solid #21262d; padding: 6px 0; color: #8b949e; }
+        .ai-log-entry:last-child { border-bottom: none; }
+        .ai-log-entry .log-time    { color: #388bfd; }
+        .ai-log-entry .log-source  { color: #3fb950; }
+        .ai-log-entry .log-claude  { color: #bc8cff; }
+        .ai-log-entry .log-fallback{ color: #f78166; }
+
+        /* ── Activity log sidebar ──────────────────────────────────────── */
         .logs-section {
             max-height: 300px;
             overflow-y: auto;
-            background: #1a1a1a;
-            color: #00ff00;
+            background: #0d1117;
+            color: #3fb950;
             font-family: 'Courier New', monospace;
             border-radius: 10px;
             padding: 1rem;
+            border: 1px solid #30363d;
         }
 
+        /* ── Buttons (Task 2) ──────────────────────────────────────────── */
         .btn-enhanced {
             border-radius: 12px;
             padding: 12px 30px;
             font-weight: 600;
-            transition: all 0.3s ease;
+            transition: all 0.2s ease;
         }
 
         .btn-enhanced:hover {
-            transform: translateY(-2px);
+            transform: translateY(-1px);
         }
 
+        /* Primary buttons */
+        .btn-primary,
+        .btn-primary.btn-enhanced {
+            background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+            border: none;
+            color: #fff;
+            transition: all 0.2s ease;
+        }
+        .btn-primary:hover,
+        .btn-primary.btn-enhanced:hover {
+            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+            box-shadow: 0 0 20px rgba(59, 130, 246, 0.3);
+            transform: translateY(-1px);
+            color: #fff;
+        }
+        .btn-primary:active { transform: translateY(0); }
+
+        /* Success buttons */
+        .btn-success,
+        .btn-success.btn-enhanced {
+            background: linear-gradient(135deg, #059669 0%, #047857 100%);
+            border: none;
+            color: #fff;
+            transition: all 0.2s ease;
+        }
+        .btn-success:hover,
+        .btn-success.btn-enhanced:hover {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            box-shadow: 0 0 16px rgba(16, 185, 129, 0.3);
+            transform: translateY(-1px);
+            color: #fff;
+        }
+
+        /* Outline variants */
+        .btn-outline-primary {
+            border-color: #3b82f6;
+            color: #3b82f6;
+            transition: all 0.2s ease;
+        }
+        .btn-outline-primary:hover {
+            background: rgba(59, 130, 246, 0.15);
+            border-color: #3b82f6;
+            color: #93c5fd;
+            transform: translateY(-1px);
+        }
+
+        .btn-outline-secondary {
+            border-color: #475569;
+            color: var(--text-muted);
+            transition: all 0.2s ease;
+        }
+        .btn-outline-secondary:hover {
+            background: rgba(71, 85, 105, 0.25);
+            border-color: #64748b;
+            color: var(--text-primary);
+            transform: translateY(-1px);
+        }
+
+        .btn-outline-success {
+            border-color: #10b981;
+            color: #10b981;
+            transition: all 0.2s ease;
+        }
+        .btn-outline-success:hover {
+            background: rgba(16, 185, 129, 0.12);
+            border-color: #10b981;
+            color: #6ee7b7;
+            transform: translateY(-1px);
+        }
+
+        .btn-outline-danger {
+            border-color: #f43f5e;
+            color: #f43f5e;
+            transition: all 0.2s ease;
+        }
+        .btn-outline-danger:hover {
+            background: rgba(244, 63, 94, 0.12);
+            color: #fda4af;
+            transform: translateY(-1px);
+        }
+
+        .btn-outline-warning {
+            border-color: #f59e0b;
+            color: #f59e0b;
+            transition: all 0.2s ease;
+        }
+        .btn-outline-warning:hover {
+            background: rgba(245, 158, 11, 0.12);
+            color: #fcd34d;
+            transform: translateY(-1px);
+        }
+
+        .btn-outline-light {
+            border-color: #475569;
+            color: var(--text-muted);
+            transition: all 0.2s ease;
+        }
+        .btn-outline-light:hover {
+            background: rgba(148, 163, 184, 0.1);
+            color: var(--text-primary);
+            transform: translateY(-1px);
+        }
+
+        .btn-secondary {
+            background: #334155;
+            border-color: #475569;
+            color: var(--text-primary);
+            transition: all 0.2s ease;
+        }
+        .btn-secondary:hover {
+            background: #475569;
+            transform: translateY(-1px);
+        }
+
+        /* ── Loading overlay ───────────────────────────────────────────── */
         .loading-overlay {
             position: fixed;
             top: 0;
             left: 0;
             width: 100%;
             height: 100%;
-            background: rgba(0, 0, 0, 0.5);
+            background: rgba(0, 0, 0, 0.65);
             display: none;
             justify-content: center;
             align-items: center;
             z-index: 9999;
+            backdrop-filter: blur(4px);
         }
 
         .loading-content {
-            background: white;
+            background: rgba(15, 23, 42, 0.95);
+            border: 1px solid var(--surface-border);
             padding: 2rem;
             border-radius: 15px;
             text-align: center;
+            color: var(--text-primary);
         }
 
+        /* ── Navigation tabs ───────────────────────────────────────────── */
+        .nav-tabs {
+            border-bottom: 1px solid #334155;
+        }
         .nav-tabs .nav-link {
             border-radius: 10px 10px 0 0;
+            color: var(--text-muted);
+            border-color: transparent;
+            transition: all 0.2s ease;
         }
-
+        .nav-tabs .nav-link:hover {
+            color: var(--text-primary);
+            background: rgba(59, 130, 246, 0.08);
+            border-color: transparent;
+        }
         .nav-tabs .nav-link.active {
             background: var(--primary-color);
-            color: white;
+            color: #fff;
             border-color: var(--primary-color);
         }
 
+        /* ── Log entries ───────────────────────────────────────────────── */
         .log-entry {
             padding: 0.25rem 0;
-            border-bottom: 1px solid #333;
+            border-bottom: 1px solid #1e293b;
             word-wrap: break-word;
+            font-size: 0.8rem;
         }
 
-        .log-timestamp {
-            color: #888;
-        }
+        .log-timestamp { color: #475569; }
+        .log-level-INFO    { color: #3fb950; }
+        .log-level-WARNING { color: #f59e0b; }
+        .log-level-ERROR   { color: #f43f5e; }
 
-        .log-level-INFO { color: #00ff00; }
-        .log-level-WARNING { color: #ffaa00; }
-        .log-level-ERROR { color: #ff4444; }
-
+        /* ── Command preview / code blocks ─────────────────────────────── */
         .command-preview {
-            background: #1f2937;
-            color: #f9fafb;
+            background: #0d1117;
+            color: #e6edf3;
             border-radius: 10px;
             padding: 1rem;
             font-family: 'Courier New', monospace;
             border-left: 4px solid var(--warning-color);
+            font-size: 0.88rem;
         }
 
+        pre {
+            background: #0d1117!important;
+            color: #e6edf3!important;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            font-size: 0.82rem;
+        }
+
+        code {
+            background: #0d1117;
+            color: #e6edf3;
+            border-radius: 4px;
+            padding: 0.1em 0.35em;
+            font-size: 0.85em;
+        }
+
+        /* ── Execution results ─────────────────────────────────────────── */
         .execution-results {
-            background: #f8f9fa;
+            background: rgba(15, 23, 42, 0.6);
+            border: 1px solid var(--surface-border);
             border-radius: 10px;
             padding: 1rem;
             margin-top: 1rem;
         }
 
+        /* ── Plugin selector / misc panels ────────────────────────────── */
         .plugin-selector {
-            background: #f8f9fa;
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid var(--surface-border);
             border-radius: 10px;
             padding: 1rem;
             margin: 1rem 0;
         }
 
+        /* ── Alert overrides ───────────────────────────────────────────── */
+        .alert-info {
+            background: rgba(6, 182, 212, 0.1);
+            border-color: rgba(6, 182, 212, 0.25);
+            color: #67e8f9;
+        }
+        .alert-warning {
+            background: rgba(245, 158, 11, 0.1);
+            border-color: rgba(245, 158, 11, 0.25);
+            color: #fcd34d;
+        }
+        .alert-danger {
+            background: rgba(244, 63, 94, 0.1);
+            border-color: rgba(244, 63, 94, 0.25);
+            color: #fda4af;
+        }
+        .alert-success {
+            background: rgba(16, 185, 129, 0.1);
+            border-color: rgba(16, 185, 129, 0.25);
+            color: #6ee7b7;
+        }
+        .alert-secondary {
+            background: rgba(71, 85, 105, 0.2);
+            border-color: rgba(71, 85, 105, 0.3);
+            color: var(--text-muted);
+        }
+
+        /* ── Modal overrides ───────────────────────────────────────────── */
+        .modal-content {
+            background: rgba(15, 23, 42, 0.97);
+            border: 1px solid var(--surface-border);
+            color: var(--text-primary);
+        }
+        .modal-header {
+            border-bottom: 1px solid var(--surface-border);
+        }
+        .modal-header.bg-warning {
+            background: rgba(245, 158, 11, 0.15) !important;
+            border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+            color: #fcd34d;
+        }
+        .modal-footer {
+            border-top: 1px solid var(--surface-border);
+        }
+        .btn-close {
+            filter: invert(1) brightness(0.7);
+        }
+
+        /* Form check label */
+        .form-check-label { color: var(--text-primary); }
+        .form-check-input {
+            background-color: #334155;
+            border-color: #475569;
+        }
+        .form-check-input:checked {
+            background-color: var(--primary-color);
+            border-color: var(--primary-color);
+        }
+
+        /* Table overrides for System Status */
+        .table {
+            color: var(--text-primary);
+        }
+        .table thead th {
+            border-bottom-color: #334155;
+            color: var(--text-muted);
+            font-size: 0.82rem;
+            text-transform: uppercase;
+        }
+        .table td { border-color: #1e293b; }
+
+        /* Badge secondary text fix */
+        .badge.bg-secondary { color: #fff; }
+
+        /* ── Loading spinner ───────────────────────────────────────────── */
         .loading-spinner {
             animation: spin 1s linear infinite;
         }
 
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
+        /* ── Text overrides ────────────────────────────────────────────── */
+        .text-muted { color: var(--text-muted) !important; }
+        h1, h2, h3, h4, h5, h6 { color: var(--text-primary); }
+        small { color: var(--text-muted); }
+
+        /* Safety toggle row */
+        div[style*="rgba(59,130,246,0.08)"] {
+            background: rgba(59, 130, 246, 0.08) !important;
+            border: 1px solid rgba(59, 130, 246, 0.2) !important;
         }
     </style>
 </head>
@@ -363,8 +780,9 @@ Examples:
                                     
                                     <div class="mt-3 d-flex gap-2">
                                         <button id="analyzeBtn" class="btn btn-primary btn-enhanced">
-                                            <i class="fas fa-search me-2"></i>
-                                            Analyze Issue
+                                            <span class="btn-label-text">
+                                                <i class="fas fa-search me-2"></i>Analyze Issue
+                                            </span>
                                         </button>
                                         <button id="clearBtn" class="btn btn-outline-secondary btn-enhanced">
                                             <i class="fas fa-eraser me-2"></i>
@@ -549,16 +967,16 @@ Examples:
                             System Monitor
                         </h6>
                         <div class="performance-metrics">
-                            <div class="metric-card">
+                            <div class="metric-card" data-icon="&#xf201;">
                                 <div class="metric-value" id="analysisCount">0</div>
                                 <div class="metric-label">Analyses</div>
                             </div>
-                            <div class="metric-card">
+                            <div class="metric-card" data-icon="&#xf00c;">
                                 <div class="metric-value" id="successRate">--</div>
                                 <div class="metric-label">Success Rate</div>
                             </div>
-                            <div class="metric-card">
-                                <div class="metric-value text-info" id="aiMode">Loading...</div>
+                            <div class="metric-card" data-icon="&#xf544;">
+                                <div class="metric-value" style="color: var(--claude-color);" id="aiMode">Loading...</div>
                                 <div class="metric-label">AI Mode</div>
                             </div>
                         </div>
@@ -946,6 +1364,7 @@ Examples:
 
             const mode = screenshotFile ? 'screenshot' : 'text';
             showLoading(screenshotFile ? 'Reading screenshot and analyzing...' : 'AI is analyzing your issue...');
+            document.getElementById('analyzeBtn').classList.add('is-loading');
             addLogEntry('ANALYSIS', `Starting ${mode} analysis (safety=${safetyOn ? 'on' : 'off'})`, 'INFO');
             analysisCount++;
             const controller = new AbortController();
@@ -1025,6 +1444,7 @@ Examples:
             } finally {
                 clearTimeout(timeoutId);
                 hideLoading();
+                document.getElementById('analyzeBtn').classList.remove('is-loading');
                 updateStats();
             }
         }
@@ -1062,8 +1482,10 @@ Examples:
                 // Claude verified indicator
                 const claudeVerified = solution.claude_note ? `<span class="badge ms-1" style="background:#059669;font-size:0.7rem;">✓ Claude Verified</span>` : '';
 
+                const srcClass = src === 'claude' ? 'source-claude' : src === 'gemini' ? 'source-gemini' : 'source-database';
+
                 return `
-                    <div class="solution-item" style="animation: fadeInUp 0.3s ease both; animation-delay: ${index * 80}ms;">
+                    <div class="solution-item ${srcClass}" style="animation: fadeInUp 0.3s ease both; animation-delay: ${index * 80}ms;">
                         <div class="d-flex justify-content-between align-items-start mb-2">
                             <h6 class="mb-0 d-flex align-items-center flex-wrap gap-1">
                                 Solution ${index + 1}
