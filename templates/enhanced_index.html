@@ -317,6 +317,25 @@ Examples:
 â€¢ Getting blue screen errors
 â€¢ Audio/sound not working"
                                     ></textarea>
+
+                                    <div class="d-flex align-items-center gap-3 mt-3 mb-2 p-3 rounded-3" style="background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.2);">
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" id="safetyToggle" style="width:2.5em; height:1.3em;">
+                                            <label class="form-check-label fw-semibold ms-2" for="safetyToggle">
+                                                <i class="fas fa-shield-halved me-1 text-primary"></i>Claude Safety Verification
+                                            </label>
+                                        </div>
+                                        <small class="text-muted">When ON, fixes are verified by Claude before display.</small>
+                                    </div>
+
+                                    <div class="text-center my-2 text-muted small">- OR -</div>
+                                    <div class="mb-3">
+                                        <label class="form-label text-muted small">
+                                            <i class="fas fa-image me-1"></i>Upload a screenshot of the error
+                                        </label>
+                                        <input type="file" class="form-control" id="screenshotInput" accept="image/*">
+                                        <div class="form-text">Gemini Vision will extract the visible error text.</div>
+                                    </div>
                                     
                                     <div class="mt-3 d-flex gap-2">
                                         <button id="analyzeBtn" class="btn btn-primary btn-enhanced">
@@ -982,28 +1001,43 @@ Examples:
 
         async function analyzeIssue() {
             const errorText = document.getElementById('errorInput').value.trim();
-            
-            if (!errorText) {
-                showNotification('Please describe your system issue first.', 'warning');
-                addLogEntry('ERROR', 'Analysis attempted with empty input', 'WARNING');
+            const screenshotFile = document.getElementById('screenshotInput').files[0];
+            const safetyOn = document.getElementById('safetyToggle').checked;
+
+            if (!errorText && !screenshotFile) {
+                showNotification('Please describe your issue or upload a screenshot first.', 'warning');
+                addLogEntry('ERROR', 'Analysis attempted with empty input and no screenshot', 'WARNING');
                 return;
             }
 
-            showLoading('AI is analyzing your issue...');
-            addLogEntry('ANALYSIS', `Starting analysis: "${errorText.substring(0, 50)}..."`, 'INFO');
+            const mode = screenshotFile ? 'screenshot' : 'text';
+            showLoading(screenshotFile ? 'Reading screenshot and analyzing...' : 'AI is analyzing your issue...');
+            addLogEntry('ANALYSIS', `Starting ${mode} analysis (safety=${safetyOn ? 'on' : 'off'})`, 'INFO');
             analysisCount++;
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 30000);
             
             try {
-                const response = await fetch('/analyze', {
-                    method: 'POST',
-                    headers: { 
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ error: errorText }),
-                    signal: controller.signal
-                });
+                let response;
+                if (screenshotFile) {
+                    const formData = new FormData();
+                    formData.append('image', screenshotFile);
+                    formData.append('safety_toggle', safetyOn ? 'true' : 'false');
+                    response = await fetch('/analyze-image', {
+                        method: 'POST',
+                        body: formData,
+                        signal: controller.signal
+                    });
+                } else {
+                    response = await fetch('/analyze', {
+                        method: 'POST',
+                        headers: { 
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ error: errorText, safety_toggle: safetyOn }),
+                        signal: controller.signal
+                    });
+                }
 
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -1014,7 +1048,17 @@ Examples:
                 if (data.success) {
                     currentSolutions = data.solutions || [];
                     displaySolutions(data);
-                    showNotification('Solution(s) found successfully!', 'success');
+                    if (data.extracted_text) {
+                        showNotification(`Screenshot read: "${data.extracted_text}"`, 'info');
+                    }
+                    if (data.claude_used && safetyOn) {
+                        showNotification('Fixes verified by Claude AI', 'success');
+                    } else {
+                        showNotification('Solution(s) found successfully!', 'success');
+                    }
+                    if (data.fallback_used) {
+                        showNotification('No database match. Claude generated fallback fixes.', 'info');
+                    }
                     addLogEntry('ANALYSIS', `${data.solutions.length} solution(s) found`, 'INFO');
                     successCount++;
                 } else {
@@ -1256,6 +1300,8 @@ Examples:
 
         function clearInput() {
             document.getElementById('errorInput').value = '';
+            const screenshot = document.getElementById('screenshotInput');
+            if (screenshot) screenshot.value = '';
             clearResults();
             addLogEntry('SYSTEM', 'Input cleared', 'INFO');
         }
