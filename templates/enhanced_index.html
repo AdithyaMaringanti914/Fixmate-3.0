@@ -1084,39 +1084,60 @@ Examples:
             }
         }
 
+        function escapeForSingleQuote(value) {
+            return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+
         function displaySolutions(data) {
             const container = document.getElementById('resultsContainer');
+            const solutions = data.solutions || [];
 
-            let solutionsHtml = '';
-            
-            if (data.solutions && data.solutions.length > 0) {
-                solutionsHtml = data.solutions.map((solution, index) => `
+            const solutionsHtml = solutions.map((solution, index) => {
+                const successRate = Number(solution.success_rate || 0);
+                const badgeClass = successRate >= 80 ? 'bg-success' : (successRate >= 50 ? 'bg-warning text-dark' : 'bg-secondary');
+                const cmdSafe = escapeForSingleQuote(solution.command || '');
+                const descSafe = escapeForSingleQuote(solution.description || '');
+
+                return `
                     <div class="solution-item">
                         <div class="d-flex justify-content-between align-items-start mb-2">
                             <h6 class="mb-0">Solution ${index + 1}</h6>
-                            <button class="btn btn-success btn-sm" onclick="showConfirmModal(${index})">
-                                <i class="fas fa-play me-1"></i>Execute
+                            <div class="d-flex gap-2 align-items-center">
+                                <span class="badge ${badgeClass}">${successRate}% success</span>
+                                <button class="btn btn-success btn-sm" onclick="showConfirmModal(${index})">
+                                    <i class="fas fa-play me-1"></i>Execute
+                                </button>
+                            </div>
+                        </div>
+                        <p class="text-muted mb-1"><strong>Description:</strong> ${solution.description || 'No description'}</p>
+                        <code class="small text-muted d-block mb-2">${solution.command || ''}</code>
+                        ${solution.claude_note ? `<div class="small text-primary mb-2"><i class="fas fa-robot me-1"></i>${solution.claude_note}</div>` : ''}
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-outline-success btn-sm" onclick="sendFeedback('${cmdSafe}', '${descSafe}', 'fixed')">
+                                <i class="fas fa-check me-1"></i>Fixed it
+                            </button>
+                            <button class="btn btn-outline-danger btn-sm" onclick="sendFeedback('${cmdSafe}', '${descSafe}', 'not_fixed')">
+                                <i class="fas fa-xmark me-1"></i>Didn't work
                             </button>
                         </div>
-                        <p class="text-muted mb-2"><strong>Description:</strong> ${solution.description}</p>
                     </div>
-                `).join('');
-            }
+                `;
+            }).join('');
 
             container.innerHTML = `
                 <div class="solution-card">
                     <div class="d-flex justify-content-between align-items-start mb-3">
                         <h6 class="text-success mb-0">
                             <i class="fas fa-lightbulb me-2"></i>
-                            ${data.solutions ? data.solutions.length : 1} Solution(s) Found!
+                            ${solutions.length} Solution(s) Found!
                         </h6>
-                    </div>                    
+                    </div>
                     <div class="solution-selector">
                         ${solutionsHtml}
                     </div>
-                    
+
                     <div class="d-flex gap-2 mt-3">
-                        ${data.solutions && data.solutions.length > 1 ? `
+                        ${solutions.length > 1 ? `
                             <button class="btn btn-primary btn-enhanced" onclick="executeAllSolutions()">
                                 <i class="fas fa-magic me-2"></i>
                                 Execute All Solutions
@@ -1131,6 +1152,33 @@ Examples:
             `;
 
             document.getElementById('resultsSection').style.display = 'block';
+        }
+
+        async function sendFeedback(command, description, result) {
+            if (!command) {
+                showNotification('Cannot submit feedback: missing command', 'warning');
+                return;
+            }
+            try {
+                const response = await fetch('/feedback', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        solution_command: command,
+                        solution_description: description,
+                        result
+                    })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    showNotification(`Feedback saved. Success rate: ${data.new_success_rate}%`, 'success');
+                    addLogEntry('ANALYSIS', `Feedback submitted (${result}) for command: ${command}`, 'INFO');
+                } else {
+                    showNotification(data.error || 'Failed to save feedback', 'danger');
+                }
+            } catch (error) {
+                showNotification('Feedback request failed: ' + error.message, 'danger');
+            }
         }
 
         function displayError(error) {
