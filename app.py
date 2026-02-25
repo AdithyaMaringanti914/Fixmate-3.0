@@ -21,7 +21,6 @@ import sys
 import platform
 
 from flask import Flask, render_template, request, jsonify, session
-import numpy as np
 from ai_engine import find_matches, precompute
 try:
     from db import init_db

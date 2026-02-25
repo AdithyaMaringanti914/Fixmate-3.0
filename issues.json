@@ -120,12 +120,12 @@
     "problem": "file permission / access denied",
     "solutions": [
       {
-        "command": "takeown /f \"C:\\path\\to\\file\" /r /d y",
-        "description": "Automatically take ownership of files."
+        "command": "takeown /f \"%USERPROFILE%\" /r /d y",
+        "description": "Take ownership of current user profile folder to restore access."
       },
       {
-        "command": "icacls \"C:\\path\\to\\file\" /grant %username%:F /t",
-        "description": "Grant full permissions to current user."
+        "command": "icacls \"%USERPROFILE%\" /grant %username%:F /t",
+        "description": "Grant full permissions on user profile to current user."
       }
     ]
   },
