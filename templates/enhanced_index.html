@@ -635,6 +635,7 @@ Examples:
             setupEventListeners();
             checkSystemHealth();
             loadPluginInfo();
+            loadStats();
             loadSystemInfo();
             addLogEntry('SYSTEM', 'Interface loaded successfully', 'INFO');
         });
@@ -660,6 +661,7 @@ Examples:
             document.getElementById('refreshLogsBtn').addEventListener('click', refreshLogs);
             document.getElementById('clearLogsBtn').addEventListener('click', clearLogs);
             document.getElementById('logCategory').addEventListener('change', refreshLogs);
+            document.getElementById('refreshStatsBtn').addEventListener('click', loadStats);
             const rs = document.getElementById('refreshSystemBtn');
             if (rs) rs.addEventListener('click', loadSystemInfo);
             
@@ -710,103 +712,27 @@ Examples:
 
         function displayPluginsBasedOnStatus(data) {
             const container = document.getElementById('pluginsList');
-            
-            switch(data.status) {
-                case 'loading':
-                    container.innerHTML = `
-                        <div class="alert alert-info">
-                            <i class="fas fa-spinner loading-spinner me-2"></i>
-                            <strong>Loading AI Plugins...</strong><br>
-                            ${data.message || 'Please wait while AI models are being initialized in the background.'}
-                        </div>
-                    `;
-                    // Auto-refresh every 3 seconds while loading
-                    setTimeout(loadPluginInfo, 3000);
-                    break;
-                    
-                case 'error':
-                    container.innerHTML = `
-                        <div class="alert alert-danger">
-                            <i class="fas fa-exclamation-triangle me-2"></i>
-                            <strong>Plugin Loading Failed</strong><br>
-                            ${data.message || data.error || 'Unknown error occurred during plugin initialization.'}
-                        </div>
-                        <div class="alert alert-info mt-3">
-                            <i class="fas fa-info-circle me-2"></i>
-                            <strong>Don't worry!</strong> The system is running in fallback mode with enhanced TF-IDF text analysis.
-                            All features work normally, just without advanced neural AI.
-                        </div>
-                    `;
-                    break;
-                    
-                case 'fallback':
-                    container.innerHTML = `
-                        <div class="alert alert-warning">
-                            <i class="fas fa-exclamation-triangle me-2"></i>
-                            <strong>Fallback Mode Active</strong><br>
-                            ${data.message || 'No AI plugins available. System is using enhanced TF-IDF analysis.'}
-                        </div>
-                        <div class="alert alert-info mt-3">
-                            <i class="fas fa-download me-2"></i>
-                            To enable advanced AI features, install:<br>
-                            <code>pip install torch sentence-transformers</code><br>
-                            or<br>
-                            <code>pip install tensorflow tensorflow-hub</code>
-                        </div>
-                    `;
-                    break;
-                    
-                case 'loaded':
-                    if (Object.keys(data.plugin_info || {}).length === 0) {
-                        container.innerHTML = `
-                            <div class="alert alert-warning">
-                                <i class="fas fa-exclamation-triangle me-2"></i>
-                                No AI plugins available. Install PyTorch or TensorFlow for enhanced functionality.
-                            </div>
-                        `;
-                        return;
-                    }
-
-                    availablePlugins = data.available_plugins || [];
-                    const pluginsHtml = Object.entries(data.plugin_info).map(([key, plugin]) => {
-                        const isActive = plugin.is_active;
-                        const cardClass = isActive ? 'plugin-card plugin-active' : 'plugin-card';
-                        
-                        return `
-                            <div class="${cardClass}">
-                                <div class="d-flex justify-content-between align-items-start mb-2">
-                                    <div>
-                                        <h6 class="mb-1">
-                                            ${plugin.name} 
-                                            ${isActive ? '<span class="badge bg-success ms-2">Active</span>' : ''}
-                                        </h6>
-                                        <small class="text-muted">Version: ${plugin.version} | Dimension: ${plugin.dimension}</small>
-                                    </div>
-                                    ${!isActive ? `
-                                        <button class="btn btn-outline-primary btn-sm" onclick="switchPlugin('${key}')">
-                                            <i class="fas fa-check me-1"></i>Activate
-                                        </button>
-                                    ` : `
-                                        <span class="badge bg-success">
-                                            <i class="fas fa-check me-1"></i>Active
-                                        </span>
-                                    `}
-                                </div>
-                            </div>
-                        `;
-                    }).join('');
-
-                    container.innerHTML = pluginsHtml;
-                    break;
-                    
-                default:
-                    container.innerHTML = `
-                        <div class="alert alert-secondary">
-                            <i class="fas fa-question-circle me-2"></i>
-                            <strong>Unknown Status:</strong> ${data.status}
-                        </div>
-                    `;
-            }
+            const components = data.ai_components || {};
+            const rows = Object.entries(components).map(([name, value]) => `
+                <div class="plugin-card plugin-active">
+                    <div class="d-flex justify-content-between align-items-start mb-1">
+                        <h6 class="mb-0 text-capitalize">${name.replace(/_/g, ' ')}</h6>
+                        <span class="badge bg-success">Active</span>
+                    </div>
+                    <small class="text-muted">${value}</small>
+                </div>
+            `).join('');
+            container.innerHTML = `
+                <div class="alert alert-info">
+                    <i class="fas fa-circle-info me-2"></i>
+                    ${data.message || 'AI components loaded.'}
+                </div>
+                ${rows || '<div class="text-muted">No component data available.</div>'}
+                <div class="alert alert-secondary mt-3 mb-0">
+                    <i class="fas fa-lock me-2"></i>
+                    Component switching is disabled in this build to keep behavior deterministic.
+                </div>
+            `;
         }
 
         function displayPluginError(error) {
@@ -820,48 +746,13 @@ Examples:
         }
 
         async function switchPlugin(pluginName) {
-            showLoading('Switching AI plugin...');
-            addLogEntry('PLUGIN', `Switching to plugin: ${pluginName}`, 'INFO');
-
-            try {
-                const response = await fetch('/plugins/switch', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ plugin_name: pluginName })
-                });
-
-                const data = await response.json();
-
-                if (data.success) {
-                    showNotification(`Switched to ${pluginName}`, 'success');
-                    addLogEntry('PLUGIN', `Successfully switched to: ${pluginName}`, 'INFO');
-                    loadPluginInfo();
-                } else {
-                    showNotification(`Failed to switch plugin: ${data.error}`, 'danger');
-                    addLogEntry('ERROR', `Plugin switch failed: ${data.error}`, 'ERROR');
-                }
-            } catch (error) {
-                showNotification('Plugin switch failed: ' + error.message, 'danger');
-                addLogEntry('ERROR', `Plugin switch error: ${error.message}`, 'ERROR');
-            } finally {
-                hideLoading();
-            }
+            showNotification('Plugin switching is disabled in this build.', 'info');
+            addLogEntry('PLUGIN', `Switch ignored (${pluginName})`, 'WARNING');
         }
 
         async function autoSelectPlugin() {
-            showLoading('Auto-selecting best plugin...');
-            addLogEntry('PLUGIN', 'Auto-selecting best available plugin', 'INFO');
-
-            try {
-                // This triggers the backend to auto-select the best plugin
-                await loadPluginInfo();
-                showNotification('Best plugin selected automatically', 'success');
-            } catch (error) {
-                showNotification('Auto-select failed: ' + error.message, 'danger');
-                addLogEntry('ERROR', `Auto-select failed: ${error.message}`, 'ERROR');
-            } finally {
-                hideLoading();
-            }
+            await loadPluginInfo();
+            showNotification('Component status refreshed.', 'success');
         }
 
         // System info (replaces benchmark)
@@ -1360,11 +1251,22 @@ Examples:
             currentSelectedSolution = null;
         }
 
+        async function loadStats() {
+            try {
+                const response = await fetch('/stats');
+                const data = await response.json();
+                if (!data.success || !data.stats) return;
+                const s = data.stats;
+                document.getElementById('analysisCount').textContent = s.total_executions || 0;
+                document.getElementById('successRate').textContent = `${s.success_rate || 0}%`;
+                document.getElementById('aiMode').textContent = s.ai_mode || 'semantic';
+            } catch (error) {
+                addLogEntry('ERROR', `Stats load failed: ${error.message}`, 'ERROR');
+            }
+        }
+
         function updateStats() {
-            document.getElementById('analysisCount').textContent = analysisCount;
-            
-            const successRate = analysisCount > 0 ? ((successCount / analysisCount) * 100).toFixed(0) : 0;
-            document.getElementById('successRate').textContent = `${successRate}%`;
+            loadStats();
         }
 
         function refreshLogs() {

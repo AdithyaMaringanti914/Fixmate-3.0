@@ -390,7 +390,12 @@ def _suggest_cache_key(user_error: str, problem: str, existing: List[dict]) -> t
 
 
 def _get_ai_mode() -> str:
-    return "gemini" if _gemini_configured() else "tfidf"
+    modes = ["semantic"]
+    if _gemini_configured():
+        modes.append("gemini")
+    if _get_claude_client() is not None:
+        modes.append("claude")
+    return "+".join(modes)
 
 
 def _get_gemini_model() -> tuple[object | None, str | None]:
@@ -1431,7 +1436,7 @@ def health():
         "status": "healthy",
         "mode": _get_ai_mode(),
         "ai_components": "loaded",
-        "active_plugin": "Default"
+        "active_plugin": "semantic-engine"
     })
 
 
@@ -1443,52 +1448,41 @@ def system_info():
 # Plugin stubs to satisfy UI calls
 @app.route("/plugins")
 def plugins():
+    claude_enabled = _get_claude_client() is not None
     return jsonify({
         "success": True,
-        "available_plugins": ["default-plugin"],
-        "plugin_info": {
-            "default-plugin": {
-                "name": "Aegiron Plugin",
-                "type": "builtin",
-                "status": "ready",
-                "description": "Built-in TF-IDF style matcher (Aegiron default, no external dependencies).",
-                "is_active": True
-            }
-        },
-        "active_plugin": "default-plugin",
         "status": "loaded",
-        "message": "Using built-in Aegiron plugin."
+        "message": "Core AI components are active.",
+        "active_plugin": "semantic-engine",
+        "ai_components": {
+            "semantic_search": "sentence-transformers/all-MiniLM-L6-v2 (local)",
+            "vision": f"{_gemini_model_name()} (configured={_gemini_configured()})",
+            "claude_safety": f"{_claude_model_name()} (configured={claude_enabled})",
+            "fallback": "Claude generated fixes when semantic match is low confidence",
+        },
     })
 
 
 @app.route("/plugins/switch", methods=["POST"])
 def plugins_switch():
-    data = request.get_json(force=True)
-    name = (data.get("plugin_name") or "").lower()
-    if name not in {"default-plugin", "tfidf", "aegiron"}:
-        return jsonify({"error": f"Plugin '{name}' not available; using default-plugin"}), 400
-    return jsonify({
-        "success": True,
-        "message": "Switched to default-plugin (only available plugin).",
-        "active_plugin": "default-plugin"
-    })
+    return jsonify(
+        {
+            "success": False,
+            "message": "Plugin switching is disabled. The semantic engine is fixed for this build.",
+            "active_plugin": "semantic-engine",
+        }
+    ), 400
 
 
 @app.route("/plugins/benchmark", methods=["POST"])
 def plugins_benchmark():
-    # Minimal fake benchmark to satisfy UI expectations
-    return jsonify({
-        "success": True,
-        "benchmark_results": {
-            "default-plugin": {
-                "detailed_results": [
-                    {"query": "sample", "success": True, "execution_time": 0.01, "embedding_dimension": int(embed("sample").shape[1])}
-                ],
-                "summary": {"success_rate": 100.0, "average_execution_time": 0.01, "total_queries": 1}
-            }
-        },
-        "active_plugin": "default-plugin"
-    })
+    return jsonify(
+        {
+            "success": False,
+            "message": "Synthetic plugin benchmarks removed; use /stats and /logs for real runtime data.",
+            "active_plugin": "semantic-engine",
+        }
+    ), 400
 
 
 if __name__ == "__main__":
