@@ -22,6 +22,7 @@ import platform
 from flask import Flask, render_template, request, jsonify, session
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
+from ai_engine import find_matches, precompute
 try:
     import psutil  # type: ignore
 except Exception:
@@ -871,38 +872,18 @@ def analyze():
         return jsonify({"error": "No issues database loaded"}), 500
 
     app.logger.info("ANALYZE: user issue: %s", user_error)
-    best = None
-    score = 0.0
-    match_source = "gemini"
-    gemini_error = None
-
-    if _gemini_configured():
-        app.logger.info("ANALYZE: first API call sent (choose problem)")
-        best, score, gemini_error = _gemini_choose_problem(user_error, issues)
-        if best:
-            app.logger.info(
-                "ANALYZE: chosen problem statement from Gemini: %s",
-                best.get("problem", ""),
-            )
+    matches, found = find_matches(user_error, issues, top_k=5, threshold=0.35)
+    if not found:
+        best = None
+        score = 0.0
+        match_source = "none"
     else:
-        gemini_error = "Gemini client library not installed" if genai is None else "Gemini API key not configured"
-        app.logger.warning("ANALYZE: gemini unavailable: %s", gemini_error)
+        best, score = matches[0]
+        match_source = "semantic"
+        app.logger.info("ANALYZE: semantic match selected: %s", best.get("problem", ""))
 
     if best is None:
-        if gemini_error:
-            app.logger.error("Gemini match failed: %s", gemini_error)
-        if _allow_tfidf_fallback():
-            app.logger.warning("ANALYZE: gemini failed; falling back to tfidf matcher")
-        best, score = find_best_match(user_error, issues)
-        match_source = "tfidf"
-        if best:
-            app.logger.info("ANALYZE: tfidf match selected: %s", best.get("problem", ""))
-
-    if best is None or (match_source == "tfidf" and score < 0.1):
         return jsonify({"error": "No matching solution found"}), 404
-
-    if score <= 0:
-        score = _score_issue(user_error, best)
 
     db_solutions = list(best.get("solutions", []))
     db_lines = _format_solution_lines(db_solutions, default_source="database")
@@ -1192,6 +1173,10 @@ if __name__ == "__main__":
                 raise SystemExit(0)
         except Exception:
             pass
+
+    issues = load_issues()
+    precompute(issues)
+    print(f"Embeddings ready for {len(issues)} issues.")
 
     debug_mode = _debug_mode()
     _setup_console_hotkey()
