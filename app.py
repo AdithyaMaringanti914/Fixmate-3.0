@@ -21,7 +21,6 @@ import sys
 import platform
 
 from flask import Flask, render_template, request, jsonify, session
-from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 from ai_engine import find_matches, precompute
 try:
@@ -60,27 +59,12 @@ ISSUES_PATH = BASE_PATH / "issues.json"
 EXEC_LOG_PATH = RUNTIME_PATH / "execution_log.json"
 
 app = Flask(__name__, template_folder=str(BASE_PATH / "templates"), static_folder=str(BASE_PATH / "static"))
-app.secret_key = os.environ.get("AI_TS_SESSION_SECRET", "dev-ai-troubleshooter")
-
-TECH_KEYWORD_VECTOR = [
-    "slow", "performance", "lag", "freeze",
-    "wifi", "internet", "network", "connection", "dns",
-    "bluetooth", "pairing",
-    "screen", "display", "monitor", "flickering",
-    "camera", "webcam",
-    "microphone", "mic", "audio", "sound", "speaker", "headphone",
-    "boot", "startup", "bsod", "blue", "crash", "error",
-    "disk", "storage", "clean", "cache", "temporary",
-    "update", "defender", "firewall", "search", "taskbar", "menu", "start",
-    "printer", "usb", "keyboard", "mouse", "touchpad",
-    "explorer", "store", "app", "apps", "battery", "charging", "drain",
-    "permissions", "access", "registry", "activation"
-]
-
-TECH_KEYWORDS = set(TECH_KEYWORD_VECTOR) | {
-    "issue", "problem", "windows", "computer", "system", "file",
-    "memory", "cpu", "process", "service", "port", "clear", "temp"
-}
+_secret = os.environ.get("AI_TS_SESSION_SECRET", "")
+if not _secret:
+    import secrets as _secrets_mod
+    _secret = _secrets_mod.token_hex(32)
+app.secret_key = _secret
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8MB max upload
 
 _GEMINI_MODEL = None
 _GEMINI_MODEL_NAME = None
@@ -93,8 +77,6 @@ def is_admin() -> bool:
     if os.name != "nt":
         return True
     try:
-        import ctypes
-
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
@@ -151,10 +133,6 @@ def _normalize_text(value: str) -> str:
 def _hash_texts(texts: List[str]) -> str:
     payload = "\n".join(texts)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
-
-
-def _allow_tfidf_fallback() -> bool:
-    return _env_flag("AI_TS_ALLOW_TFIDF_FALLBACK", default=True)
 
 
 def _get_gemini_api_key() -> str | None:
@@ -333,29 +311,39 @@ def _is_loopback_ip(value: str) -> bool:
 
 
 class _TTLCache:
+    """In-process TTL cache safe for concurrent Flask request threads.
+
+    All mutations are serialised through ``_lock`` so callers do not need
+    to coordinate externally.
+    """
+
     def __init__(self, max_entries: int, ttl_seconds: float) -> None:
         self._max_entries = max_entries
         self._ttl_seconds = ttl_seconds
         self._data: dict[tuple, tuple[float, object]] = {}
+        self._lock = threading.Lock()
 
     def get(self, key: tuple) -> object | None:
         now = time.monotonic()
-        entry = self._data.get(key)
-        if not entry:
-            return None
-        expires_at, value = entry
-        if expires_at <= now:
-            del self._data[key]
-            return None
-        return value
+        with self._lock:
+            entry = self._data.get(key)
+            if not entry:
+                return None
+            expires_at, value = entry
+            if expires_at <= now:
+                del self._data[key]
+                return None
+            return value
 
     def set(self, key: tuple, value: object) -> None:
         now = time.monotonic()
-        self._data[key] = (now + self._ttl_seconds, value)
-        if len(self._data) > self._max_entries:
-            self._prune(now)
+        with self._lock:
+            self._data[key] = (now + self._ttl_seconds, value)
+            if len(self._data) > self._max_entries:
+                self._prune(now)
 
     def _prune(self, now: float) -> None:
+        # Must be called with self._lock already held.
         expired_keys = [key for key, (expiry, _) in self._data.items() if expiry <= now]
         for key in expired_keys:
             del self._data[key]
@@ -411,12 +399,16 @@ def _get_gemini_model() -> tuple[object | None, str | None]:
         {"model": model_name, "api_key_configured": True, "client_loaded": True},
     )
     global _GEMINI_MODEL, _GEMINI_MODEL_NAME
+    # Fast path: return cached model without lock acquisition.
     if _GEMINI_MODEL is not None and _GEMINI_MODEL_NAME == model_name:
         return _GEMINI_MODEL, None
 
-    genai.configure(api_key=api_key)
-    _GEMINI_MODEL_NAME = model_name
-    _GEMINI_MODEL = genai.GenerativeModel(model_name)
+    with _GEMINI_MODEL_LOCK:
+        # Re-check inside the lock to handle concurrent first callers.
+        if _GEMINI_MODEL is None or _GEMINI_MODEL_NAME != model_name:
+            genai.configure(api_key=api_key)
+            _GEMINI_MODEL_NAME = model_name
+            _GEMINI_MODEL = genai.GenerativeModel(model_name)
     return _GEMINI_MODEL, None
 
 
@@ -588,91 +580,6 @@ def collect_system_info() -> dict:
     return info
 
 
-def embed(text: str, vector_size: int | None = None) -> np.ndarray:
-    import re
-    from collections import Counter
-    text = text.lower()
-    text = re.sub(r"[^a-z0-9\s]", " ", text)
-    words = text.split()
-    if not words:
-        return np.zeros((1, vector_size))
-
-    word_counts = Counter(words)
-    features: List[float] = [1.0 if keyword in word_counts else 0.0 for keyword in TECH_KEYWORD_VECTOR]
-
-    total_words = len(words)
-    common = word_counts.most_common(15)
-    for i in range(15):
-        if i < len(common):
-            word, count = common[i]
-            boost = 2.0 if word in TECH_KEYWORDS else 1.0
-            features.append((count / total_words) * boost)
-        else:
-            features.append(0.0)
-
-    features.extend([
-        len(words) / 20.0,
-        len(set(words)) / max(len(words), 1),
-        sum(1 for w in words if w in TECH_KEYWORDS) / max(len(words), 1),
-        1 if any(x in words for x in ["not", "won't", "can't"]) else 0,
-        1 if any(x in text for x in ["slow", "hang", "freeze", "lag"]) else 0,
-        1 if any(x in text for x in ["error", "fail", "crash", "problem"]) else 0,
-        1 if any(x in text for x in ["network", "wifi", "internet", "connection"]) else 0,
-        1 if any(x in text for x in ["screen", "display", "monitor", "visual"]) else 0,
-        1 if any(x in text for x in ["boot", "start", "startup", "turn"]) else 0,
-        1 if any(x in text for x in ["blue", "bsod", "crash", "restart"]) else 0,
-        1 if any(x in text for x in ["cache", "clear", "clean", "temporary"]) else 0,
-        1 if any(x in text for x in ["bluetooth", "pair", "pairing"]) else 0,
-        1 if any(x in text for x in ["camera", "webcam"]) else 0,
-        1 if any(x in text for x in ["microphone", "mic"]) else 0,
-        1 if any(x in text for x in ["battery", "charging", "drain"]) else 0,
-        1 if any(x in text for x in ["store", "app", "apps"]) else 0,
-        1 if any(x in text for x in ["explorer", "file explorer"]) else 0,
-    ])
-
-    if not vector_size or vector_size <= 0:
-        vector_size = len(features)
-    features = features[:vector_size]
-    while len(features) < vector_size:
-        features.append(0.0)
-
-    vec = np.array(features)
-    norm = np.linalg.norm(vec)
-    if norm > 0:
-        vec = vec / norm
-    return vec.reshape(1, -1)
-
-
-def find_best_match(user_error: str, issues: List[dict]) -> Tuple[dict | None, float]:
-    if not user_error.strip():
-        return None, 0.0
-    user_vec = embed(user_error)
-    best_issue, best_score = None, 0.0
-    for issue in issues:
-        searchable = issue.get("problem", "")
-        for sol in issue.get("solutions", []):
-            searchable += " " + sol.get("description", "")
-        issue_vec = embed(searchable)
-        try:
-            score = cosine_similarity(user_vec, issue_vec)[0][0]
-        except Exception:
-            score = 0.0
-        if score > best_score:
-            best_score, best_issue = score, issue
-    return best_issue, best_score
-
-
-def _score_issue(user_error: str, issue: dict) -> float:
-    searchable = issue.get("problem", "")
-    for sol in issue.get("solutions", []):
-        searchable += " " + sol.get("description", "")
-    try:
-        score = cosine_similarity(embed(user_error), embed(searchable))[0][0]
-        return float(score)
-    except Exception:
-        return 0.0
-
-
 def _normalize_command(command: str) -> str:
     return " ".join(command.lower().split())
 
@@ -702,15 +609,30 @@ def _claude_model_name() -> str:
 
 
 def _get_claude_client():
+    """Return a cached Anthropic client, constructing it at most once per process.
+
+    Creating ``anthropic.Anthropic()`` on every request is wasteful — it sets up
+    HTTP connection pools and reads environment state each time.  Using a module-
+    level cached instance with double-checked locking is both correct under the
+    GIL and avoids redundant object construction on every call.
+    """
+    global _CLAUDE_CLIENT
     if anthropic is None:
         return None
     api_key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
     if not api_key:
         return None
-    try:
-        return anthropic.Anthropic(api_key=api_key)
-    except Exception:
-        return None
+    # Fast path: return already-constructed client without lock overhead.
+    if _CLAUDE_CLIENT is not None:
+        return _CLAUDE_CLIENT
+    with _CLAUDE_CLIENT_LOCK:
+        # Second check inside the lock handles concurrent first callers.
+        if _CLAUDE_CLIENT is None:
+            try:
+                _CLAUDE_CLIENT = anthropic.Anthropic(api_key=api_key)
+            except Exception:
+                return None
+    return _CLAUDE_CLIENT
 
 
 def _extract_claude_text(message: object) -> str:
@@ -739,7 +661,7 @@ def _clean_json_block(text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def claude_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict]) -> List[dict]:
+def claude_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict], system_context: dict | None = None) -> List[dict]:
     if not solutions:
         return []
     client = _get_claude_client()
@@ -750,22 +672,44 @@ def claude_verify_fixes(user_problem: str, matched_issue: str, solutions: List[d
         f"{index + 1}. Command: {sol.get('command', '')} | Description: {sol.get('description', '')}"
         for index, sol in enumerate(solutions)
     )
+
+    # Build system context string if available
+    sys_ctx = ""
+    if system_context:
+        ram = system_context.get("ram")
+        disk = system_context.get("disk")
+        ctx_parts = []
+        if ram:
+            ctx_parts.append(
+                f"RAM usage: {ram.get('percent', '?')}% ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
+            )
+        if disk:
+            ctx_parts.append(
+                f"Disk usage: {disk.get('percent', '?')}% ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
+            )
+        if ctx_parts:
+            sys_ctx = "Current system state: " + ", ".join(ctx_parts) + ".\n"
+
     prompt = (
-        f'A user has this Windows problem: "{user_problem}"\n\n'
-        f'Our database matched it to: "{matched_issue}"\n\n'
-        f"These are the proposed fixes:\n{sol_lines}\n\n"
-        "Your job:\n"
-        "1. Keep only fixes relevant and safe for this exact problem.\n"
-        "2. Remove wrong or risky items.\n"
-        "3. Reorder by practical effectiveness.\n"
-        "4. Return ONLY a JSON array in this exact format:\n"
-        '[{"command":"...","description":"...","claude_note":"why this helps"}]\n'
-        "If all are wrong, return []"
+        f'A Windows user reported this EXACT problem: "{user_problem}"\n\n'
+        f'{sys_ctx}'
+        f'Our knowledge base matched this to the issue category: "{matched_issue}"\n\n'
+        f"Proposed fixes to evaluate:\n{sol_lines}\n\n"
+        "Your tasks:\n"
+        "1. Keep only fixes that are directly relevant and safe for this EXACT user problem. Remove anything unrelated or risky.\n"
+        "2. Re-order fixes from MOST likely to succeed to least likely, considering the user's specific symptoms and system state.\n"
+        "3. For each fix you keep, assign:\n"
+        "   - confidence: exactly one of 'high', 'medium', or 'low' -- how likely this specific fix resolves this specific problem\n"
+        "   - plain_english: 1-2 sentences explaining what the fix does for a non-technical user (no jargon)\n"
+        "   - claude_note: '[High confidence] Plain English here.' -- combine confidence label + plain_english into one short note\n"
+        "4. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
+        '[{"command":"...","description":"...","source":"database","confidence":"high|medium|low","plain_english":"...","claude_note":"[Confidence] Plain explanation."}]\n'
+        "If ALL proposed fixes are wrong or irrelevant, return exactly: []"
     )
     try:
         response = client.messages.create(
             model=_claude_model_name(),
-            max_tokens=1024,
+            max_tokens=2048,
             messages=[{"role": "user", "content": prompt}],
         )
         text = _clean_json_block(_extract_claude_text(response))
@@ -785,6 +729,8 @@ def claude_verify_fixes(user_problem: str, matched_issue: str, solutions: List[d
                     "command": command,
                     "description": description,
                     "claude_note": (item.get("claude_note") or "").strip(),
+                    "confidence": (item.get("confidence") or "medium").strip().lower(),
+                    "plain_english": (item.get("plain_english") or "").strip(),
                     "source": item.get("source", "database"),
                 }
             )
@@ -794,25 +740,49 @@ def claude_verify_fixes(user_problem: str, matched_issue: str, solutions: List[d
         return solutions
 
 
-def claude_generate_fixes(user_problem: str) -> List[dict]:
+def claude_generate_fixes(user_problem: str, system_context: dict | None = None) -> List[dict]:
     client = _get_claude_client()
     if client is None:
         return []
 
+    # Build system context string if available
+    sys_ctx = ""
+    if system_context:
+        ram = system_context.get("ram")
+        disk = system_context.get("disk")
+        ctx_parts = []
+        if ram:
+            ctx_parts.append(
+                f"RAM: {ram.get('percent', '?')}% used ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
+            )
+        if disk:
+            ctx_parts.append(
+                f"Disk: {disk.get('percent', '?')}% used ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
+            )
+        if ctx_parts:
+            sys_ctx = "Current system state -- " + ", ".join(ctx_parts) + ".\n"
+
     prompt = (
-        f'A user has this Windows problem: "{user_problem}"\n\n'
-        "Generate up to 5 safe Windows troubleshooting fixes.\n"
-        "Return ONLY a JSON array in this exact format:\n"
-        '[{"command":"cmd/powershell command","description":"what it does","source":"claude"}]\n'
-        "Rules:\n"
-        "- Only use standard cmd.exe or PowerShell commands.\n"
-        "- No destructive/irreversible actions.\n"
-        "- If unsure, return []."
+        f'A Windows user has this specific problem: "{user_problem}"\n\n'
+        f'{sys_ctx}'
+        "No match was found in the knowledge base, so you must generate fixes from scratch.\n\n"
+        "Generate up to 5 safe Windows troubleshooting fixes. Requirements:\n"
+        "1. Order fixes from LEAST invasive to MOST invasive (e.g. restart a service before reinstalling software).\n"
+        "2. Every command must be directly copy-pasteable into a Windows cmd.exe or PowerShell terminal -- no placeholders.\n"
+        "3. For each fix, provide:\n"
+        "   - step_by_step: a brief explanation of WHY this fix works for this specific problem (1-2 sentences)\n"
+        "   - plain_english: what the command does in plain language a non-technical person can understand\n"
+        "   - confidence: 'high', 'medium', or 'low'\n"
+        "   - claude_note: '[Confidence] Plain English explanation.' combined into one note\n"
+        "4. Only use standard cmd.exe or PowerShell built-in commands. No destructive or irreversible actions.\n"
+        "5. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
+        '[{"command":"actual runnable command","description":"what it does","source":"claude","confidence":"high|medium|low","plain_english":"...","step_by_step":"why this works","claude_note":"[Confidence] Plain explanation."}]\n'
+        "If you cannot generate any safe relevant fix, return exactly: []"
     )
     try:
         response = client.messages.create(
             model=_claude_model_name(),
-            max_tokens=1024,
+            max_tokens=2048,
             messages=[{"role": "user", "content": prompt}],
         )
         text = _clean_json_block(_extract_claude_text(response))
@@ -832,6 +802,10 @@ def claude_generate_fixes(user_problem: str) -> List[dict]:
                     "command": command,
                     "description": description,
                     "source": item.get("source", "claude"),
+                    "claude_note": (item.get("claude_note") or "").strip(),
+                    "confidence": (item.get("confidence") or "medium").strip().lower(),
+                    "plain_english": (item.get("plain_english") or "").strip(),
+                    "step_by_step": (item.get("step_by_step") or "").strip(),
                 }
             )
         return generated[:5]
@@ -1055,6 +1029,9 @@ def _build_solution_payload(solutions_raw: List[dict]) -> List[dict]:
             "description": (sol.get("description") or "").strip(),
             "source": (sol.get("source") or "database").strip(),
             "claude_note": (sol.get("claude_note") or "").strip(),
+            "confidence": (sol.get("confidence") or "").strip().lower(),
+            "plain_english": (sol.get("plain_english") or "").strip(),
+            "step_by_step": (sol.get("step_by_step") or "").strip(),
             "success_rate": _solution_success_rate_percent((sol.get("command") or "").strip()),
         }
         for index, sol in enumerate(solutions_raw)
@@ -1075,7 +1052,7 @@ def _analyze_issue_text(user_error: str, safety_toggle: bool) -> dict:
     if not found:
         app.logger.warning("ANALYZE: no semantic match, trying Claude fallback")
         matched_problem = "AI-generated (no database match)"
-        solutions_raw = claude_generate_fixes(user_error)
+        solutions_raw = claude_generate_fixes(user_error, system_context=collect_system_info())
         claude_used = bool(solutions_raw)
         fallback_used = bool(solutions_raw)
     else:
@@ -1087,7 +1064,7 @@ def _analyze_issue_text(user_error: str, safety_toggle: bool) -> dict:
 
         if safety_toggle and solutions_raw:
             app.logger.info("ANALYZE: safety toggle on, verifying fixes with Claude")
-            verified = claude_verify_fixes(user_error, matched_problem, solutions_raw)
+            verified = claude_verify_fixes(user_error, matched_problem, solutions_raw, system_context=collect_system_info())
             if verified:
                 solutions_raw = verified
             claude_used = _get_claude_client() is not None
@@ -1173,9 +1150,12 @@ def analyze_image():
     if not api_key:
         return jsonify({"error": "Gemini API key not configured"}), 503
 
+    _ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
+    mime_type = (image_file.content_type or "").strip().lower()
+    if mime_type not in _ALLOWED_IMAGE_MIMES:
+        return jsonify({"error": f"Unsupported file type '{mime_type}'. Upload PNG, JPG, or WEBP."}), 415
     genai.configure(api_key=api_key)
     vision_model = genai.GenerativeModel(_gemini_model_name())
-    mime_type = (image_file.content_type or "image/png").strip()
     extract_prompt = (
         "Read the screenshot and extract only the main Windows error message/code. "
         "Return a single plain text sentence. "
@@ -1273,38 +1253,22 @@ def execute():
     desc = sol.get("description", "")
     app.logger.info("APPLY: command: %s", cmd)
     try:
-        proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
+        _result = _run_safe_command(cmd)
+        result = {**_result, "command": cmd, "solution_id": sid, "description": desc}
+    except ValueError as e:
         result = {
-            "success": proc.returncode == 0,
-            "output": proc.stdout.strip(),
-            "error": proc.stderr.strip(),
-            "return_code": proc.returncode,
-            "command": cmd,
-            "simulation_mode": False,
-            "solution_id": sid,
-            "description": desc,
+            "success": False, "output": "", "error": str(e), "return_code": -1,
+            "command": cmd, "simulation_mode": False, "solution_id": sid, "description": desc,
         }
     except subprocess.TimeoutExpired:
         result = {
-            "success": False,
-            "output": "",
-            "error": "Command timed out (30s)",
-            "return_code": -1,
-            "command": cmd,
-            "simulation_mode": False,
-            "solution_id": sid,
-            "description": desc,
+            "success": False, "output": "", "error": "Command timed out (30s)", "return_code": -1,
+            "command": cmd, "simulation_mode": False, "solution_id": sid, "description": desc,
         }
     except Exception as e:
         result = {
-            "success": False,
-            "output": "",
-            "error": str(e),
-            "return_code": -1,
-            "command": cmd,
-            "simulation_mode": False,
-            "solution_id": sid,
-            "description": desc,
+            "success": False, "output": "", "error": str(e), "return_code": -1,
+            "command": cmd, "simulation_mode": False, "solution_id": sid, "description": desc,
         }
 
     if result.get("success"):
@@ -1338,35 +1302,22 @@ def execute_all():
         desc = sol.get("description", "")
         app.logger.info("APPLY: command: %s", cmd)
         try:
-            proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
+            _res_data = _run_safe_command(cmd)
+            res = {**_res_data, "command": cmd, "description": desc, "solution_id": i}
+        except ValueError as e:
             res = {
-                "success": proc.returncode == 0,
-                "output": proc.stdout.strip(),
-                "error": proc.stderr.strip(),
-                "return_code": proc.returncode,
-                "command": cmd,
-                "description": desc,
-                "solution_id": i,
+                "success": False, "output": "", "error": str(e), "return_code": -1,
+                "command": cmd, "simulation_mode": False, "description": desc, "solution_id": i,
             }
         except subprocess.TimeoutExpired:
             res = {
-                "success": False,
-                "output": "",
-                "error": "Command timed out (30s)",
-                "return_code": -1,
-                "command": cmd,
-                "description": desc,
-                "solution_id": i,
+                "success": False, "output": "", "error": "Command timed out (30s)", "return_code": -1,
+                "command": cmd, "simulation_mode": False, "description": desc, "solution_id": i,
             }
         except Exception as e:
             res = {
-                "success": False,
-                "output": "",
-                "error": str(e),
-                "return_code": -1,
-                "command": cmd,
-                "description": desc,
-                "solution_id": i,
+                "success": False, "output": "", "error": str(e), "return_code": -1,
+                "command": cmd, "simulation_mode": False, "description": desc, "solution_id": i,
             }
         if not res["success"]:
             overall = False
@@ -1390,7 +1341,10 @@ def execute_all():
 
 @app.route("/logs")
 def logs():
-    limit = int(request.args.get("limit", 50))
+    try:
+        limit = max(1, min(int(request.args.get("limit", 50)), 500))
+    except (TypeError, ValueError):
+        limit = 50
     try:
         from db import get_recent_command_logs  # type: ignore
 

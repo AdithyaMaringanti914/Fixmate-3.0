@@ -130,6 +130,30 @@
             box-shadow: 0 2px 4px rgba(0,0,0,0.1);
         }
 
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(16px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes shimmer {
+            0%   { background-position: -400px 0; }
+            100% { background-position: 400px 0; }
+        }
+        .skeleton {
+            background: linear-gradient(90deg, #2a2a2a 25%, #3a3a3a 50%, #2a2a2a 75%);
+            background-size: 400px 100%;
+            animation: shimmer 1.4s infinite;
+            border-radius: 6px;
+            height: 14px;
+            margin-bottom: 8px;
+        }
+        .skeleton-card { padding: 16px; border: 1px solid #333; border-radius: 8px; margin-bottom: 10px; }
+        .ai-activity-log { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 0.78rem; max-height: 220px; overflow-y: auto; padding: 12px; }
+        .ai-log-entry { border-bottom: 1px solid #21262d; padding: 6px 0; color: #8b949e; }
+        .ai-log-entry:last-child { border-bottom: none; }
+        .ai-log-entry .log-time { color: #388bfd; }
+        .ai-log-entry .log-source { color: #3fb950; }
+        .ai-log-entry .log-claude { color: #bc8cff; }
+        .ai-log-entry .log-fallback { color: #f78166; }
         @keyframes slideIn {
             from { opacity: 0; transform: translateY(20px); }
             to { opacity: 1; transform: translateY(0); }
@@ -356,6 +380,19 @@ Examples:
                                         AI Analysis Results
                                     </h5>
                                     <div id="resultsContainer"></div>
+                                </div>
+
+                                <!-- AI Activity Log -->
+                                <div class="mt-4">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <h6 class="mb-0" style="color:#8b949e;font-size:0.85rem;">
+                                            <i class="fas fa-terminal me-1" style="color:#388bfd;"></i>AI Activity Log
+                                        </h6>
+                                        <button class="btn btn-sm" style="font-size:0.72rem;color:#8b949e;border:1px solid #30363d;" onclick="clearAiActivityLog()">Clear</button>
+                                    </div>
+                                    <div class="ai-activity-log" id="aiActivityLog">
+                                        <div style="color:#484f58;font-style:italic;">No activity yet. Analyze an issue to see AI decisions here.</div>
+                                    </div>
                                 </div>
 
                                 <!-- Example Issues -->
@@ -740,7 +777,7 @@ Examples:
             container.innerHTML = `
                 <div class="alert alert-danger">
                     <i class="fas fa-exclamation-triangle me-2"></i>
-                    ${error}
+                    ${escapeHtml(error)}
                 </div>
             `;
         }
@@ -817,10 +854,10 @@ Examples:
                 if (info.processes && info.processes.length) {
                     const rows = info.processes.map(p => `
                         <tr>
-                            <td>${p.pid}</td>
-                            <td>${p.name || 'N/A'}</td>
-                            <td>${p.cpu_percent ?? 0}%</td>
-                            <td>${p.memory_percent ? p.memory_percent.toFixed(1) : 0}%</td>
+                            <td>${escapeHtml(String(p.pid ?? ''))}</td>
+                            <td>${escapeHtml(String(p.name || 'N/A'))}</td>
+                            <td>${escapeHtml(String(p.cpu_percent ?? 0))}%</td>
+                            <td>${escapeHtml(String(p.memory_percent ? p.memory_percent.toFixed(1) : 0))}%</td>
                         </tr>
                     `).join('');
                     proc.innerHTML = `
@@ -875,12 +912,18 @@ Examples:
             const toast = document.createElement('div');
             toast.className = `alert alert-${type} position-fixed`;
             toast.style.cssText = 'top: 20px; right: 20px; z-index: 10000; min-width: 300px; animation: slideIn 0.3s ease-out;';
-            toast.innerHTML = `
-                <div class="d-flex justify-content-between align-items-center">
-                    <span>${message}</span>
-                    <button type="button" class="btn-close" onclick="this.closest('.alert').remove()"></button>
-                </div>
-            `;
+            // Build DOM nodes instead of innerHTML to prevent XSS
+            const _wrapper = document.createElement('div');
+            _wrapper.className = 'd-flex justify-content-between align-items-center';
+            const _msgSpan = document.createElement('span');
+            _msgSpan.textContent = message;
+            const _closeBtn = document.createElement('button');
+            _closeBtn.type = 'button';
+            _closeBtn.className = 'btn-close';
+            _closeBtn.addEventListener('click', () => toast.remove());
+            _wrapper.appendChild(_msgSpan);
+            _wrapper.appendChild(_closeBtn);
+            toast.appendChild(_wrapper);
             document.body.appendChild(toast);
             
             setTimeout(() => {
@@ -951,6 +994,17 @@ Examples:
                         showNotification('No database match. Claude generated fallback fixes.', 'info');
                     }
                     addLogEntry('ANALYSIS', `${data.solutions.length} solution(s) found`, 'INFO');
+                    // Push to AI Activity Log
+                    pushAiActivityLog({
+                        query: errorText || '[screenshot]',
+                        extracted_text: data.extracted_text || null,
+                        match_source: data.match_source,
+                        problem: data.problem,
+                        safety_toggle: safetyOn,
+                        claude_used: data.claude_used,
+                        fallback_used: data.fallback_used,
+                        solutions_count: data.solutions.length
+                    });
                     successCount++;
                 } else {
                     displayError(data.error || 'No matching solution found');
@@ -975,6 +1029,12 @@ Examples:
             }
         }
 
+        function escapeHtml(value) {
+            const div = document.createElement('div');
+            div.appendChild(document.createTextNode(String(value ?? '')));
+            return div.innerHTML;
+        }
+
         function escapeForSingleQuote(value) {
             return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         }
@@ -989,10 +1049,27 @@ Examples:
                 const cmdSafe = escapeForSingleQuote(solution.command || '');
                 const descSafe = escapeForSingleQuote(solution.description || '');
 
+                // Source badge
+                const src = (solution.source || 'database').toLowerCase();
+                let sourceBadge = '';
+                if (src === 'claude') {
+                    sourceBadge = `<span class="badge ms-1" style="background:#7c3aed;font-size:0.7rem;">✦ AI Suggested</span>`;
+                } else if (src === 'gemini') {
+                    sourceBadge = `<span class="badge ms-1" style="background:#0891b2;font-size:0.7rem;">⚡ AI Enhanced</span>`;
+                } else {
+                    sourceBadge = `<span class="badge bg-secondary ms-1" style="font-size:0.7rem;">KB</span>`;
+                }
+                // Claude verified indicator
+                const claudeVerified = solution.claude_note ? `<span class="badge ms-1" style="background:#059669;font-size:0.7rem;">✓ Claude Verified</span>` : '';
+
                 return `
-                    <div class="solution-item">
+                    <div class="solution-item" style="animation: fadeInUp 0.3s ease both; animation-delay: ${index * 80}ms;">
                         <div class="d-flex justify-content-between align-items-start mb-2">
-                            <h6 class="mb-0">Solution ${index + 1}</h6>
+                            <h6 class="mb-0 d-flex align-items-center flex-wrap gap-1">
+                                Solution ${index + 1}
+                                ${sourceBadge}
+                                ${claudeVerified}
+                            </h6>
                             <div class="d-flex gap-2 align-items-center">
                                 <span class="badge ${badgeClass}">${successRate}% success</span>
                                 <button class="btn btn-success btn-sm" onclick="showConfirmModal(${index})">
@@ -1000,9 +1077,9 @@ Examples:
                                 </button>
                             </div>
                         </div>
-                        <p class="text-muted mb-1"><strong>Description:</strong> ${solution.description || 'No description'}</p>
-                        <code class="small text-muted d-block mb-2">${solution.command || ''}</code>
-                        ${solution.claude_note ? `<div class="small text-primary mb-2"><i class="fas fa-robot me-1"></i>${solution.claude_note}</div>` : ''}
+                        <p class="text-muted mb-1"><strong>Description:</strong> ${escapeHtml(solution.description || 'No description')}</p>
+                        <code class="small text-muted d-block mb-2">${escapeHtml(solution.command || '')}</code>
+                        ${solution.claude_note ? `<div class="small mb-2" style="color:#a78bfa;"><i class="fas fa-robot me-1"></i>${escapeHtml(solution.claude_note)}</div>` : ''}
                         <div class="d-flex gap-2">
                             <button class="btn btn-outline-success btn-sm" onclick="sendFeedback('${cmdSafe}', '${descSafe}', 'fixed')">
                                 <i class="fas fa-check me-1"></i>Fixed it
@@ -1078,7 +1155,7 @@ Examples:
             container.innerHTML = `
                 <div class="alert alert-danger">
                     <i class="fas fa-exclamation-triangle me-2"></i>
-                    ${error}
+                    ${escapeHtml(error)}
                 </div>
             `;
 
@@ -1199,13 +1276,13 @@ Examples:
                             <div class="col-md-8">
                                 <strong>Command Executed:</strong>
                                 <div class="command-preview mt-1">
-                                    ${data.command || 'N/A'}
+                                    ${escapeHtml(data.command || 'N/A')}
                                 </div>
                             </div>
                             <div class="col-md-4">
                                 <strong>Return Code:</strong>
                                 <span class="badge ${data.return_code === 0 ? 'bg-success' : 'bg-danger'} ms-2">
-                                    ${data.return_code}
+                                    ${escapeHtml(String(data.return_code ?? ''))}
                                 </span>
                             </div>
                         </div>
@@ -1213,14 +1290,14 @@ Examples:
                         ${data.output ? `
                             <div class="mb-3">
                                 <strong>Output:</strong>
-                                <pre class="bg-light p-3 rounded mt-2 small">${data.output}</pre>
+                                <pre class="bg-light p-3 rounded mt-2 small">${escapeHtml(data.output)}</pre>
                             </div>
                         ` : ''}
                         
                         ${data.error ? `
                             <div class="mb-3">
                                 <strong>Error Message:</strong>
-                                <pre class="bg-danger text-white p-3 rounded mt-2 small">${data.error}</pre>
+                                <pre class="bg-danger text-white p-3 rounded mt-2 small">${escapeHtml(data.error)}</pre>
                             </div>
                         ` : ''}
                         
@@ -1361,6 +1438,48 @@ Examples:
                 }
             }
         }, 30000);
+
+        // ── AI Activity Log ─────────────────────────────────────────────
+        let _aiActivityLog = [];
+
+        function pushAiActivityLog(entry) {
+            const ts = new Date().toLocaleTimeString();
+            _aiActivityLog.unshift({ ts, ...entry });
+            if (_aiActivityLog.length > 20) _aiActivityLog = _aiActivityLog.slice(0, 20);
+            renderAiActivityLog();
+        }
+
+        function clearAiActivityLog() {
+            _aiActivityLog = [];
+            renderAiActivityLog();
+        }
+
+        function renderAiActivityLog() {
+            const el = document.getElementById('aiActivityLog');
+            if (!el) return;
+            if (!_aiActivityLog.length) {
+                el.innerHTML = '<div style="color:#484f58;font-style:italic;">No activity yet.</div>';
+                return;
+            }
+            el.innerHTML = _aiActivityLog.map(e => {
+                const sourceColor = e.match_source === 'claude_fallback' ? '#f78166'
+                    : e.match_source && e.match_source.includes('vision') ? '#3fb950'
+                    : '#3fb950';
+                const claudeTag  = e.claude_used    ? `<span class="log-claude">[Claude✓]</span> ` : '';
+                const fbTag      = e.fallback_used  ? `<span class="log-fallback">[FallbackAI]</span> ` : '';
+                const safetyTag  = e.safety_toggle  ? `<span style="color:#bc8cff;">[Safety ON]</span> ` : '';
+                const extracted  = e.extracted_text ? `<br><span style="color:#484f58;">  └ Vision extracted: "${escapeHtml(e.extracted_text)}"</span>` : '';
+                return `<div class="ai-log-entry">
+                    <span class="log-time">${e.ts}</span>
+                    ${claudeTag}${fbTag}${safetyTag}
+                    <span class="log-source" style="color:${sourceColor};">[${e.match_source || 'semantic'}]</span>
+                    <span style="color:#e6edf3;"> ${escapeHtml(e.query)}</span>
+                    → <span style="color:#8b949e;">${escapeHtml(e.problem || 'N/A')}</span>
+                    <span style="color:#484f58;">(${e.solutions_count} fix${e.solutions_count !== 1 ? 'es' : ''})</span>
+                    ${extracted}
+                </div>`;
+            }).join('');
+        }
     </script>
 </body>
 </html>
