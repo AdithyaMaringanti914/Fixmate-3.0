@@ -1002,6 +1002,85 @@ def confidence_label(score: float) -> str:
     return "Low Confidence"
 
 
+def _solution_success_rate_percent(command: str) -> int:
+    try:
+        from db import get_solution_success_rate  # type: ignore
+
+        return int(get_solution_success_rate(command) * 100)
+    except Exception:
+        return 85
+
+
+def _build_solution_payload(solutions_raw: List[dict]) -> List[dict]:
+    return [
+        {
+            "id": index,
+            "command": (sol.get("command") or "").strip(),
+            "description": (sol.get("description") or "").strip(),
+            "source": (sol.get("source") or "database").strip(),
+            "claude_note": (sol.get("claude_note") or "").strip(),
+            "success_rate": _solution_success_rate_percent((sol.get("command") or "").strip()),
+        }
+        for index, sol in enumerate(solutions_raw)
+    ]
+
+
+def _analyze_issue_text(user_error: str, safety_toggle: bool) -> dict:
+    issues = load_issues()
+    if not issues:
+        return {"error": "No issues database loaded", "status": 500}
+
+    matches, found = find_matches(user_error, issues, top_k=5, threshold=0.35)
+    claude_used = False
+    fallback_used = False
+    match_source = "none"
+    score = 0.0
+
+    if not found:
+        app.logger.warning("ANALYZE: no semantic match, trying Claude fallback")
+        matched_problem = "AI-generated (no database match)"
+        solutions_raw = claude_generate_fixes(user_error)
+        claude_used = bool(solutions_raw)
+        fallback_used = bool(solutions_raw)
+    else:
+        best, score = matches[0]
+        matched_problem = (best.get("problem") or "").strip()
+        solutions_raw = list(best.get("solutions", []))
+        match_source = "semantic"
+        app.logger.info("ANALYZE: semantic match selected: %s", matched_problem)
+
+        if safety_toggle and solutions_raw:
+            app.logger.info("ANALYZE: safety toggle on, verifying fixes with Claude")
+            verified = claude_verify_fixes(user_error, matched_problem, solutions_raw)
+            if verified:
+                solutions_raw = verified
+            claude_used = _get_claude_client() is not None
+
+        if _gemini_configured():
+            gemini_solutions, gemini_error = _gemini_suggest_commands(
+                user_error, matched_problem, solutions_raw
+            )
+            if gemini_error:
+                app.logger.error("Gemini suggestions failed: %s", gemini_error)
+            else:
+                solutions_raw = _merge_solutions(solutions_raw, gemini_solutions)
+
+    if not solutions_raw:
+        return {"error": "No matching solution found", "status": 404}
+
+    solution_payload = _build_solution_payload(solutions_raw)
+    return {
+        "status": 200,
+        "problem": matched_problem,
+        "score": score,
+        "match_source": match_source,
+        "claude_used": claude_used,
+        "fallback_used": fallback_used,
+        "solutions_raw": solutions_raw,
+        "solutions": solution_payload,
+    }
+
+
 @app.route("/")
 def home():
     return render_template("enhanced_index.html")
@@ -1013,72 +1092,33 @@ def analyze():
     user_error = (data.get("error") or "").strip()
     if not user_error:
         return jsonify({"error": "No error message provided"}), 400
+    safety_toggle = bool(data.get("safety_toggle", False))
+    result = _analyze_issue_text(user_error, safety_toggle)
+    status = int(result.get("status", 500))
+    if status != 200:
+        return jsonify({"error": result.get("error", "Analysis failed")}), status
 
-    issues = load_issues()
-    if not issues:
-        return jsonify({"error": "No issues database loaded"}), 500
-
-    app.logger.info("ANALYZE: user issue: %s", user_error)
-    matches, found = find_matches(user_error, issues, top_k=5, threshold=0.35)
-    if not found:
-        best = None
-        score = 0.0
-        match_source = "none"
-    else:
-        best, score = matches[0]
-        match_source = "semantic"
-        app.logger.info("ANALYZE: semantic match selected: %s", best.get("problem", ""))
-
-    if best is None:
-        return jsonify({"error": "No matching solution found"}), 404
-
-    db_solutions = list(best.get("solutions", []))
-    db_lines = _format_solution_lines(db_solutions, default_source="database")
-    app.logger.info("ANALYZE: database solutions (%d)", len(db_solutions))
-    if db_lines:
-        app.logger.info("ANALYZE: database solution details:\n%s", "\n".join(db_lines))
-
-    gemini_solutions = []
-    if _gemini_configured():
-        app.logger.info("ANALYZE: second API call sent (suggest commands)")
-        gemini_solutions, gemini_suggest_error = _gemini_suggest_commands(
-            user_error, best.get("problem", ""), best.get("solutions", [])
-        )
-        if gemini_suggest_error:
-            app.logger.error("Gemini suggestions failed: %s", gemini_suggest_error)
-        else:
-            gemini_lines = _format_solution_lines(gemini_solutions, default_source="gemini")
-            app.logger.info("ANALYZE: gemini suggested fixes (%d)", len(gemini_solutions))
-            if gemini_lines:
-                app.logger.info("ANALYZE: gemini suggestion details:\n%s", "\n".join(gemini_lines))
-
-    combined_solutions = _merge_solutions(db_solutions, gemini_solutions)
-    combined_lines = _format_solution_lines(combined_solutions, default_source="database")
-    app.logger.info("ANALYZE: final fixes displayed (%d)", len(combined_solutions))
-    if combined_lines:
-        app.logger.info("ANALYZE: final fix details:\n%s", "\n".join(combined_lines))
-
-    matched_issue = dict(best)
-    matched_issue["solutions"] = combined_solutions
-
-    session["matched_issue"] = matched_issue
+    session["matched_issue"] = {
+        "problem": result.get("problem", ""),
+        "solutions": result.get("solutions_raw", []),
+    }
     session["user_error"] = user_error
-    session["confidence"] = float(score)
+    session["confidence"] = float(result.get("score", 0.0))
 
-    solutions = [
-        {"id": i, "command": sol.get("command", ""), "description": sol.get("description", "")}
-        for i, sol in enumerate(combined_solutions)
-    ]
-
-    return jsonify({
-        "success": True,
-        "problem": matched_issue.get("problem", ""),
-        "confidence_display": confidence_label(score),
-        "user_error": user_error,
-        "solutions": solutions,
-        "solution_count": len(solutions),
-        "match_source": match_source,
-    })
+    solutions = result.get("solutions", [])
+    return jsonify(
+        {
+            "success": True,
+            "problem": result.get("problem", ""),
+            "confidence_display": confidence_label(float(result.get("score", 0.0))),
+            "user_error": user_error,
+            "solutions": solutions,
+            "solution_count": len(solutions),
+            "match_source": result.get("match_source", "none"),
+            "claude_used": bool(result.get("claude_used")),
+            "fallback_used": bool(result.get("fallback_used")),
+        }
+    )
 
 
 @app.route("/execute", methods=["POST"])
