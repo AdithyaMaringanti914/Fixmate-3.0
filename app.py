@@ -568,30 +568,22 @@ def collect_system_info() -> dict:
                 info["wifi"] = {"ssid": ssid}
     # Top processes
     if psutil:
-        cpu_count = psutil.cpu_count(logical=True) or 1
-        try:
-            for proc in psutil.process_iter():
-                try:
-                    proc.cpu_percent(None)
-                except Exception:
-                    continue
-            time.sleep(0.1)
-        except Exception:
-            pass
         procs = []
-        for p in psutil.process_iter(attrs=["pid", "name", "memory_percent"]):
+        for p in psutil.process_iter(attrs=["pid", "name", "memory_percent", "cpu_percent"]):
             try:
                 if p.info.get("pid") == 0:
                     continue
                 if (p.info.get("name") or "").lower() == "system idle process":
                     continue
-                cpu_val = p.cpu_percent(None) or 0.0
-                cpu_val = round(cpu_val / cpu_count, 1)
-                p.info["cpu_percent"] = cpu_val
+                p.info["cpu_percent"] = round(float(p.info.get("cpu_percent") or 0.0), 1)
                 procs.append(p.info)
             except Exception:
                 continue
-        procs = sorted(procs, key=lambda x: (x.get("cpu_percent", 0) or 0, x.get("memory_percent", 0) or 0), reverse=True)[:5]
+        procs = sorted(
+            procs,
+            key=lambda x: (x.get("memory_percent", 0) or 0, x.get("cpu_percent", 0) or 0),
+            reverse=True,
+        )[:5]
         info["processes"] = procs
 
     return info
