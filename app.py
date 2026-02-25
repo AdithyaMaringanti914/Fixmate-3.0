@@ -3,6 +3,7 @@ import os
 import json
 import logging
 import concurrent.futures
+import base64
 import ctypes
 import hashlib
 import ipaddress
@@ -1115,6 +1116,69 @@ def analyze():
             "solutions": solutions,
             "solution_count": len(solutions),
             "match_source": result.get("match_source", "none"),
+            "claude_used": bool(result.get("claude_used")),
+            "fallback_used": bool(result.get("fallback_used")),
+        }
+    )
+
+
+@app.route("/analyze-image", methods=["POST"])
+def analyze_image():
+    if "image" not in request.files:
+        return jsonify({"error": "No image provided"}), 400
+
+    image_file = request.files["image"]
+    image_bytes = image_file.read()
+    if not image_bytes:
+        return jsonify({"error": "Empty image"}), 400
+
+    if genai is None:
+        return jsonify({"error": "Gemini client library not installed"}), 503
+    api_key = _get_gemini_api_key()
+    if not api_key:
+        return jsonify({"error": "Gemini API key not configured"}), 503
+
+    genai.configure(api_key=api_key)
+    vision_model = genai.GenerativeModel(_gemini_model_name())
+    mime_type = (image_file.content_type or "image/png").strip()
+    extract_prompt = (
+        "Read the screenshot and extract only the main Windows error message/code. "
+        "Return a single plain text sentence. "
+        "If no usable error text is visible, return exactly: no error detected"
+    )
+    image_part = {"mime_type": mime_type, "data": base64.b64encode(image_bytes).decode("utf-8")}
+    try:
+        response = vision_model.generate_content([extract_prompt, image_part])
+        extracted = _get_response_text(response, "analyze_image").strip()
+    except Exception as exc:
+        return jsonify({"error": f"Vision failed: {exc}"}), 500
+
+    if not extracted or "no error detected" in extracted.lower():
+        return jsonify({"error": "No error found in screenshot"}), 404
+
+    safety_toggle = (request.form.get("safety_toggle", "false").lower() == "true")
+    result = _analyze_issue_text(extracted, safety_toggle)
+    status = int(result.get("status", 500))
+    if status != 200:
+        return jsonify({"error": result.get("error", "Analysis failed"), "extracted_text": extracted}), status
+
+    session["matched_issue"] = {
+        "problem": result.get("problem", ""),
+        "solutions": result.get("solutions_raw", []),
+    }
+    session["user_error"] = extracted
+    session["confidence"] = float(result.get("score", 0.0))
+
+    solutions = result.get("solutions", [])
+    return jsonify(
+        {
+            "success": True,
+            "extracted_text": extracted,
+            "problem": result.get("problem", ""),
+            "confidence_display": confidence_label(float(result.get("score", 0.0))),
+            "solutions": solutions,
+            "solution_count": len(solutions),
+            "match_source": "vision+" + str(result.get("match_source", "none")),
             "claude_used": bool(result.get("claude_used")),
             "fallback_used": bool(result.get("fallback_used")),
         }
