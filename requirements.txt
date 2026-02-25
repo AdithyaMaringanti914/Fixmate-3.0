@@ -1,0 +1,9 @@
+flask
+numpy
+scikit-learn
+google-generativeai
+python-dotenv
+psutil
+sentence-transformers
+anthropic
+requests
