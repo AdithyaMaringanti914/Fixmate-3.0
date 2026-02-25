@@ -1,88 +1,76 @@
-# AI Troubleshooter (Hackathon MVP)
+# FIXMATE Intelligent Fleet Agent (Hackathon Build)
 
-AI Troubleshooter is a local Flask web app that matches a user's Windows issue to a curated database of fixes, optionally augments them with Gemini suggestions, and lets the user execute selected commands with confirmation. It includes system status insights, activity logging, and a robust fallback matcher so the demo keeps working even if Gemini fails.
+FIXMATE is a Flask-based Windows troubleshooting assistant with semantic search, screenshot diagnosis, Claude safety checks, SQLite feedback learning, and executable remediation commands.
+
+## Core Workflow
+1. User provides issue text or uploads an error screenshot.
+2. Gemini Vision extracts visible error text from screenshots.
+3. Local semantic model (`sentence-transformers`) finds top matching issue(s) in `issues.json`.
+4. If `Claude Safety Verification` is enabled, Claude filters/reorders proposed fixes.
+5. If no confident semantic match exists, Claude generates fallback fixes.
+6. User executes fixes and submits feedback; success rates update in SQLite.
 
 ## Features
-- Issue analysis: Gemini-based selection of the best matching problem statement.
-- Extra fixes: Gemini can suggest additional cmd/PowerShell commands.
-- Safe execution flow: user confirmation required; admin required for privileged actions.
-- Fallback matcher: local lightweight matcher when Gemini is unavailable.
-- System status: RAM, disk, battery, network, Wi-Fi, top processes.
-- Logs: console logs + UI activity log + execution history file.
+- Local semantic retrieval via `all-MiniLM-L6-v2`
+- Claude verification and fallback generation
+- Gemini screenshot parsing (`/analyze-image`)
+- Feedback endpoint (`/feedback`) with per-command success tracking
+- SQLite-backed runtime logs and stats (`/logs`, `/stats`)
+- UI safety toggle, screenshot upload, success badges, Claude notes
 
 ## Requirements
 - Python 3.10+
-- Dependencies:
-  - `flask`
-  - `numpy`
-  - `scikit-learn`
-  - `google-generativeai`
-  - `python-dotenv`
-  - (Optional) `psutil`
+- Dependencies in `requirements.txt`
 
-## Quick Start
+## Setup
 ```powershell
-cd "D:\GDG On Campus Hackathon\ai_troubleshooter"
-pip install flask numpy scikit-learn google-generativeai python-dotenv psutil
+cd "D:\HackSRM 7.0 Hackathon\FIXMATE"
+pip install -r requirements.txt
+copy .env.example .env
+# fill GEMINI_API_KEY and ANTHROPIC_API_KEY
 python app.py
 ```
-Open `http://0.0.0.0:5050` in your browser.
 
-## Build Windows EXE (PyInstaller)
-```powershell
-pip install pyinstaller
-pyinstaller --onefile --name AI-Troubleshooter --add-data "templates;templates" --add-data "issues.json;." app.py
-```
-The app hides the console by default when running from an EXE and opens the browser automatically. Use `Ctrl+Shift+C` to toggle the console.
+Open `http://127.0.0.1:5050`.
 
-Optional EXE settings:
-```
-AI_TS_HIDE_CONSOLE=0
-AI_TS_ENABLE_CONSOLE_HOTKEY=0
-AI_TS_OPEN_BROWSER=0
-AI_TS_URL=http://127.0.0.1:5050
-AI_TS_DEBUG=0
-```
-
-Place your `.env` file next to the generated `AI-Troubleshooter.exe` so the app can load your Gemini key.
-
-## Configuration (.env)
-Create a `.env` file in the project root:
-```
-GEMINI_API_KEY=your_key_here
+## Environment
+```env
+GEMINI_API_KEY=...
+ANTHROPIC_API_KEY=...
 GEMINI_MODEL=gemini-2.5-flash
-AI_TS_DEBUG_GEMINI=1
+ANTHROPIC_MODEL=claude-opus-4-6
+AI_TS_DEBUG=0
+AI_TS_DEBUG_GEMINI=0
 ```
-
-Optional settings:
-```
-AI_TS_ALLOW_TFIDF_FALLBACK=1
-GEMINI_TIMEOUT_SECONDS=20
-```
-
-## How It Works
-1) User submits a problem description.
-2) Gemini picks the best matching problem statement from `issues.json`.
-3) Gemini suggests extra commands (or returns "I don't know").
-4) The app merges Gemini suggestions with database solutions and returns them.
-5) User confirms a fix to execute it; output is logged and displayed.
 
 ## Project Structure
-- `app.py` - Flask backend, Gemini integration, execution, logging.
-- `templates/enhanced_index.html` - UI.
-- `issues.json` - Problem statements and fixes.
-- `execution_log.json` - Command execution history.
-- `DOCUMENTATION.md` - Additional project documentation.
+- `app.py` - Flask API routes and orchestration
+- `ai_engine.py` - semantic embedding + match engine
+- `db.py` - SQLite schema and analytics helpers
+- `templates/enhanced_index.html` - frontend UI
+- `issues.json` - issue knowledge base
+- `scripts/expand_kb.py` - generate/expand KB entries
+- `scripts/demo_setup.py` - seed demo feedback history
 
-## Safety Notes
-- Commands run locally via `subprocess` and require admin for privileged actions.
-- This is an MVP; add allowlists or approval workflows before production use.
+## Useful Commands
+```powershell
+python -m py_compile app.py ai_engine.py db.py
+python scripts/demo_setup.py
+python scripts/expand_kb.py
+```
 
-## Troubleshooting
-- If Gemini fails, the app falls back to the local matcher and logs a warning.
-- If you see timeouts, increase `GEMINI_TIMEOUT_SECONDS`.
-- If system info is limited, install `psutil`.
+## API Endpoints
+- `POST /analyze`
+- `POST /analyze-image`
+- `POST /execute`
+- `POST /execute-all`
+- `POST /feedback`
+- `GET /logs`
+- `GET /stats`
+- `GET /plugins`
+- `GET /system-info`
+- `GET /health`
 
-## Demo Tips
-- Use quick examples in the UI for instant matches.
-- Show the Activity Log panel to highlight AI decisions and execution output.
+## Notes
+- Execute routes require admin privileges on Windows.
+- If AI keys are missing, semantic matching still works for known issues, but Claude/Gemini features are unavailable.

@@ -372,7 +372,7 @@ _GEMINI_SUGGEST_CACHE = _TTLCache(max_entries=256, ttl_seconds=300)
 
 
 def _gemini_model_name() -> str:
-    return os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
+    return os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 
 
 def _choose_cache_key(user_error: str, problems: List[str]) -> tuple:
