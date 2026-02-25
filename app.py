@@ -35,6 +35,10 @@ try:
     import google.generativeai as genai  # type: ignore
 except Exception:
     genai = None
+try:
+    import anthropic  # type: ignore
+except Exception:
+    anthropic = None
 
 FROZEN = bool(getattr(sys, "frozen", False))
 BASE_PATH = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) if FROZEN else Path(__file__).resolve().parent
@@ -681,6 +685,149 @@ def _merge_solutions(primary: List[dict], extra: List[dict]) -> List[dict]:
             entry["source"] = source
         merged.append(entry)
     return merged
+
+
+def _claude_model_name() -> str:
+    return os.environ.get("ANTHROPIC_MODEL", "claude-opus-4-6")
+
+
+def _get_claude_client():
+    if anthropic is None:
+        return None
+    api_key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    try:
+        return anthropic.Anthropic(api_key=api_key)
+    except Exception:
+        return None
+
+
+def _extract_claude_text(message: object) -> str:
+    content = getattr(message, "content", None) or []
+    if isinstance(content, str):
+        return content
+    parts: List[str] = []
+    for block in content:
+        text = getattr(block, "text", None)
+        if text:
+            parts.append(text)
+    return "\n".join(parts).strip()
+
+
+def _clean_json_block(text: str) -> str:
+    value = (text or "").strip()
+    if not value.startswith("```"):
+        return value
+    lines = value.splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        lines = lines[:-1]
+    if lines and lines[0].strip().lower() == "json":
+        lines = lines[1:]
+    return "\n".join(lines).strip()
+
+
+def claude_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict]) -> List[dict]:
+    if not solutions:
+        return []
+    client = _get_claude_client()
+    if client is None:
+        return solutions
+
+    sol_lines = "\n".join(
+        f"{index + 1}. Command: {sol.get('command', '')} | Description: {sol.get('description', '')}"
+        for index, sol in enumerate(solutions)
+    )
+    prompt = (
+        f'A user has this Windows problem: "{user_problem}"\n\n'
+        f'Our database matched it to: "{matched_issue}"\n\n'
+        f"These are the proposed fixes:\n{sol_lines}\n\n"
+        "Your job:\n"
+        "1. Keep only fixes relevant and safe for this exact problem.\n"
+        "2. Remove wrong or risky items.\n"
+        "3. Reorder by practical effectiveness.\n"
+        "4. Return ONLY a JSON array in this exact format:\n"
+        '[{"command":"...","description":"...","claude_note":"why this helps"}]\n'
+        "If all are wrong, return []"
+    )
+    try:
+        response = client.messages.create(
+            model=_claude_model_name(),
+            max_tokens=1024,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        text = _clean_json_block(_extract_claude_text(response))
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            return solutions
+        verified: List[dict] = []
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            command = (item.get("command") or "").strip()
+            description = (item.get("description") or "").strip()
+            if not command and not description:
+                continue
+            verified.append(
+                {
+                    "command": command,
+                    "description": description,
+                    "claude_note": (item.get("claude_note") or "").strip(),
+                    "source": item.get("source", "database"),
+                }
+            )
+        return verified
+    except Exception as exc:
+        app.logger.error("Claude verify failed: %s", exc)
+        return solutions
+
+
+def claude_generate_fixes(user_problem: str) -> List[dict]:
+    client = _get_claude_client()
+    if client is None:
+        return []
+
+    prompt = (
+        f'A user has this Windows problem: "{user_problem}"\n\n'
+        "Generate up to 5 safe Windows troubleshooting fixes.\n"
+        "Return ONLY a JSON array in this exact format:\n"
+        '[{"command":"cmd/powershell command","description":"what it does","source":"claude"}]\n'
+        "Rules:\n"
+        "- Only use standard cmd.exe or PowerShell commands.\n"
+        "- No destructive/irreversible actions.\n"
+        "- If unsure, return []."
+    )
+    try:
+        response = client.messages.create(
+            model=_claude_model_name(),
+            max_tokens=1024,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        text = _clean_json_block(_extract_claude_text(response))
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            return []
+        generated: List[dict] = []
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            command = (item.get("command") or "").strip()
+            description = (item.get("description") or "").strip()
+            if not command and not description:
+                continue
+            generated.append(
+                {
+                    "command": command,
+                    "description": description,
+                    "source": item.get("source", "claude"),
+                }
+            )
+        return generated[:5]
+    except Exception as exc:
+        app.logger.error("Claude fallback failed: %s", exc)
+        return []
 
 
 def _gemini_choose_problem(user_error: str, issues: List[dict]) -> Tuple[dict | None, float, str | None]:
