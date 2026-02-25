@@ -172,6 +172,20 @@ def get_recent_command_logs(limit: int = 50) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def get_recent_24h_count() -> int:
+    conn = get_conn()
+    try:
+        cutoff = (datetime.now().replace(microsecond=0) - __import__('datetime').timedelta(hours=24)).isoformat()
+        row = conn.execute(
+            "SELECT COUNT(*) FROM command_executions WHERE timestamp >= ?", (cutoff,)
+        ).fetchone()
+        return int(row[0] or 0)
+    except Exception:
+        return 0
+    finally:
+        conn.close()
+
+
 def get_stats() -> dict:
     conn = get_conn()
     try:

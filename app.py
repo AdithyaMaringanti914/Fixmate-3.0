@@ -68,6 +68,29 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8MB max upload
 
 _GEMINI_MODEL = None
 _GEMINI_MODEL_NAME = None
+_GEMINI_MODEL_LOCK = threading.Lock()
+
+_CLAUDE_CLIENT = None
+_CLAUDE_CLIENT_LOCK = threading.Lock()
+
+
+def _run_safe_command(cmd: str) -> dict:
+    """Execute a shell command safely and return result dict."""
+    if not cmd or not cmd.strip():
+        raise ValueError("Empty command")
+    try:
+        proc = subprocess.run(
+            cmd, shell=True, capture_output=True, text=True, timeout=30
+        )
+        return {
+            "success": proc.returncode == 0,
+            "output": proc.stdout.strip(),
+            "error": proc.stderr.strip(),
+            "return_code": proc.returncode,
+            "simulation_mode": False,
+        }
+    except subprocess.TimeoutExpired:
+        raise
 
 if os.environ.get("AI_TS_DEBUG_GEMINI", "").strip().lower() in {"1", "true", "yes", "on"}:
     app.logger.setLevel(logging.INFO)
@@ -1358,7 +1381,7 @@ def logs():
 @app.route("/stats")
 def stats():
     try:
-        from db import get_stats as db_get_stats, get_top_problems  # type: ignore
+        from db import get_stats as db_get_stats, get_top_problems, get_recent_24h_count  # type: ignore
 
         base = db_get_stats()
         top = get_top_problems(limit=5)
@@ -1377,7 +1400,7 @@ def stats():
             "total_executions": total,
             "successful_executions": success,
             "success_rate": rate,
-            "recent_activity_24h": 0,
+            "recent_activity_24h": get_recent_24h_count(),
             "most_common_problems": top,
             "ai_mode": _get_ai_mode(),
         },
