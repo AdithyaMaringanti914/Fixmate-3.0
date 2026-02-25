@@ -1059,6 +1059,13 @@ Examples:
             addLogEntry('SYSTEM', 'Interface loaded successfully', 'INFO');
         });
 
+        function syncExecuteConfirmState() {
+            const checkbox = document.getElementById('understand-checkbox');
+            const executeBtn = document.getElementById('execute-confirm');
+            if (!checkbox || !executeBtn) return;
+            executeBtn.disabled = !checkbox.checked;
+        }
+
         function setupEventListeners() {
             // Main buttons
             document.getElementById('analyzeBtn').addEventListener('click', analyzeIssue);
@@ -1085,11 +1092,18 @@ Examples:
             if (rs) rs.addEventListener('click', loadSystemInfo);
             
             // Modal controls
-            document.getElementById('understand-checkbox').addEventListener('change', function() {
-                document.getElementById('execute-confirm').disabled = !this.checked;
-            });
+            const understandCheckbox = document.getElementById('understand-checkbox');
+            if (understandCheckbox) {
+                ['change', 'input', 'click'].forEach(evt => {
+                    understandCheckbox.addEventListener(evt, syncExecuteConfirmState);
+                });
+            }
             
             document.getElementById('execute-confirm').addEventListener('click', executeSelectedSolution);
+            const confirmModal = document.getElementById('confirmModal');
+            if (confirmModal) {
+                confirmModal.addEventListener('shown.bs.modal', syncExecuteConfirmState);
+            }
             
             // Enter key shortcut
             document.getElementById('errorInput').addEventListener('keydown', function(e) {
@@ -1555,7 +1569,7 @@ Examples:
             const solution = currentSolutions[solutionIndex];
             document.getElementById('command-description').textContent = solution.description;
             document.getElementById('understand-checkbox').checked = false;
-            document.getElementById('execute-confirm').disabled = true;
+            syncExecuteConfirmState();
 
             const modal = new bootstrap.Modal(document.getElementById('confirmModal'));
             modal.show();
