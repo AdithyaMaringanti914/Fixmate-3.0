@@ -25,6 +25,10 @@ from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 from ai_engine import find_matches, precompute
 try:
+    from db import init_db
+except Exception:
+    init_db = None
+try:
     import psutil  # type: ignore
 except Exception:
     psutil = None
@@ -1426,6 +1430,8 @@ if __name__ == "__main__":
             pass
 
     issues = load_issues()
+    if callable(init_db):
+        init_db()
     precompute(issues)
     print(f"Embeddings ready for {len(issues)} issues.")
 
