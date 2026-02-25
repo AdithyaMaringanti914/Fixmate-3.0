@@ -1,0 +1,185 @@
+[
+  {
+    "problem": "clear cache / temporary files / system cleanup",
+    "solutions": [
+      {
+        "command": "cleanmgr /sagerun:1",
+        "description": "Automatically clean system and temporary files."
+      },
+      {
+        "command": "del /q /f /s %TEMP%\\*",
+        "description": "Delete all user temporary files."
+      },
+      {
+        "command": "ipconfig /flushdns",
+        "description": "Clear DNS resolver cache."
+      }
+    ]
+  },
+  {
+    "problem": "screen flickering / display glitches",
+    "solutions": [
+      {
+        "command": "taskkill /F /IM explorer.exe && start explorer.exe",
+        "description": "Restart Windows Explorer automatically."
+      },
+      {
+        "command": "taskkill /F /IM dwm.exe",
+        "description": "Restart Desktop Window Manager automatically."
+      }
+    ]
+  },
+  {
+    "problem": "wifi / internet connection not working",
+    "solutions": [
+      {
+        "command": "netsh winsock reset",
+        "description": "Reset Windows network stack."
+      },
+      {
+        "command": "ipconfig /release && ipconfig /renew",
+        "description": "Release and renew IP address."
+      },
+      {
+        "command": "netsh int ip reset",
+        "description": "Reset TCP/IP configuration."
+      }
+    ]
+  },
+  {
+    "problem": "computer won't boot / black screen",
+    "solutions": [
+      {
+        "command": "sfc /scannow",
+        "description": "Repair corrupted system files."
+      },
+      {
+        "command": "dism /online /cleanup-image /restorehealth",
+        "description": "Repair Windows system image."
+      }
+    ]
+  },
+  {
+    "problem": "slow performance / lag",
+    "solutions": [
+      {
+        "command": "cleanmgr /sagerun:1",
+        "description": "Free disk space automatically."
+      }
+    ]
+  },
+  {
+    "problem": "blue screen (BSOD crash)",
+    "solutions": [
+      {
+        "command": "sfc /scannow",
+        "description": "Repair system file corruption."
+      },
+      {
+        "command": "dism /online /cleanup-image /restorehealth",
+        "description": "Repair Windows component store."
+      }
+    ]
+  },
+  {
+    "problem": "audio not working",
+    "solutions": [
+      {
+        "command": "net stop Audiosrv && net start Audiosrv",
+        "description": "Restart Windows Audio service."
+      }
+    ]
+  },
+  {
+    "problem": "printer not printing",
+    "solutions": [
+      {
+        "command": "net stop spooler && net start spooler",
+        "description": "Restart Print Spooler service."
+      }
+    ]
+  },
+  {
+    "problem": "windows updates failing",
+    "solutions": [
+      {
+        "command": "net stop wuauserv && net stop cryptsvc && net stop bits && net stop msiserver",
+        "description": "Stop Windows Update services."
+      },
+      {
+        "command": "ren C:\\Windows\\SoftwareDistribution SoftwareDistribution.old",
+        "description": "Clear Windows Update cache."
+      },
+      {
+        "command": "net start wuauserv && net start cryptsvc && net start bits && net start msiserver",
+        "description": "Restart Windows Update services."
+      }
+    ]
+  },
+  {
+    "problem": "file permission / access denied",
+    "solutions": [
+      {
+        "command": "takeown /f \"C:\\\\path\\\\to\\\\file\" /r /d y",
+        "description": "Automatically take ownership of files."
+      },
+      {
+        "command": "icacls \"C:\\\\path\\\\to\\\\file\" /grant %username%:F /t",
+        "description": "Grant full permissions to current user."
+      }
+    ]
+  },
+  {
+    "problem": "windows defender disabled",
+    "solutions": [
+      {
+        "command": "sc config WinDefend start= auto",
+        "description": "Set Windows Defender to auto-start."
+      },
+      {
+        "command": "net start WinDefend",
+        "description": "Start Windows Defender service."
+      }
+    ]
+  },
+  {
+    "problem": "system time incorrect",
+    "solutions": [
+      {
+        "command": "w32tm /resync /force",
+        "description": "Force time synchronization."
+      }
+    ]
+  },
+  {
+    "problem": "windows store not working",
+    "solutions": [
+      {
+        "command": "wsreset.exe",
+        "description": "Reset Microsoft Store cache."
+      }
+    ]
+  },
+  {
+    "problem": "system file corruption",
+    "solutions": [
+      {
+        "command": "sfc /scannow",
+        "description": "Scan and repair system files."
+      },
+      {
+        "command": "dism /online /cleanup-image /restorehealth",
+        "description": "Repair Windows image corruption."
+      }
+    ]
+  },
+  {
+    "problem": "disk errors",
+    "solutions": [
+      {
+        "command": "chkdsk /f",
+        "description": "Schedule disk repair on next reboot."
+      }
+    ]
+  }
+]
