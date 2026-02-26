@@ -1,1879 +1,2455 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FIXMATE — AI Troubleshooter</title>
-    
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;500;700&family=Barlow+Condensed:wght@300;400;500;700&display=swap" rel="stylesheet">
+
     <!-- Bootstrap CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
+
     <style>
-        /* ── CSS Custom Properties ─────────────────────────────────────── */
+        /* ══════════════════════════════════════════
+           DESIGN SYSTEM — FIXMATE WAR ROOM UI
+        ══════════════════════════════════════════ */
         :root {
-            --primary-color:  #3b82f6;
-            --claude-color:   #8b5cf6;
-            --gemini-color:   #06b6d4;
-            --success-color:  #10b981;
-            --warning-color:  #f59e0b;
-            --danger-color:   #f43f5e;
-            --text-primary:   #f8fafc;
-            --text-muted:     #94a3b8;
-            --surface-bg:     rgba(15, 23, 42, 0.85);
-            --surface-border: rgba(255, 255, 255, 0.08);
-            --input-bg:       #1e293b;
-            --input-border:   #334155;
+            --void:        #060911;
+            --surface:     #0C1018;
+            --panel:       #101520;
+            --panel-light: #161D28;
+            --border:      rgba(245, 166, 35, 0.12);
+            --border-hi:   rgba(245, 166, 35, 0.4);
+            --amber:       #F5A623;
+            --amber-dim:   rgba(245, 166, 35, 0.08);
+            --amber-glow:  rgba(245, 166, 35, 0.25);
+            --jade:        #00D4A8;
+            --jade-dim:    rgba(0, 212, 168, 0.08);
+            --jade-glow:   rgba(0, 212, 168, 0.25);
+            --crimson:     #FF3355;
+            --crimson-dim: rgba(255, 51, 85, 0.08);
+            --sky:         #38BDF8;
+            --violet:      #A78BFA;
+            --text-hi:     #F0F4FF;
+            --text-mid:    #8A93A8;
+            --text-dim:    #4A5368;
+            --mono:        'JetBrains Mono', monospace;
+            --display:     'Rajdhani', sans-serif;
+            --condensed:   'Barlow Condensed', sans-serif;
         }
 
-        /* ── Base ──────────────────────────────────────────────────────── */
+        /* ── Reset & Base ── */
+        *, *::before, *::after { box-sizing: border-box; }
+
+        html { scroll-behavior: smooth; }
+
         body {
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            background: var(--void);
+            color: var(--text-hi);
+            font-family: var(--display);
+            font-size: 15px;
+            line-height: 1.5;
             min-height: 100vh;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            color: var(--text-primary);
+            overflow-x: hidden;
         }
 
-        /* ── Cards / Panels ────────────────────────────────────────────── */
-        .main-card {
-            background: var(--surface-bg);
-            border: 1px solid var(--surface-border);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            border-radius: 20px;
-            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+        /* ── Scanline atmospheric overlay ── */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: repeating-linear-gradient(
+                0deg,
+                transparent,
+                transparent 2px,
+                rgba(0,0,0,0.04) 2px,
+                rgba(0,0,0,0.04) 4px
+            );
+            pointer-events: none;
+            z-index: 9000;
         }
 
-        /* Bootstrap card override for System Status tab */
-        .card {
-            background: rgba(30, 41, 59, 0.9);
-            border: 1px solid var(--surface-border);
-            color: var(--text-primary);
-        }
-        .card-title { color: var(--text-primary); }
-
-        /* ── Header ────────────────────────────────────────────────────── */
-        .header-section {
-            background: linear-gradient(135deg, #1d4ed8 0%, #0f172a 100%);
-            color: var(--text-primary);
-            border-radius: 20px 20px 0 0;
-            padding: 2rem;
-            border-bottom: 1px solid var(--surface-border);
+        /* ── Background grid texture ── */
+        body::after {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(245,166,35,0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(245,166,35,0.03) 1px, transparent 1px);
+            background-size: 40px 40px;
+            pointer-events: none;
+            z-index: 0;
         }
 
-        .status-indicators {
-            display: flex;
-            gap: 1rem;
-            flex-wrap: wrap;
+        /* ── Noise grain texture overlay ── */
+        .noise-overlay {
+            position: fixed;
+            inset: 0;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+            pointer-events: none;
+            z-index: 1;
+            opacity: 0.5;
         }
 
-        .status-badge {
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            padding: 0.5rem 1rem;
-            border-radius: 20px;
-            font-size: 0.9rem;
-            color: var(--text-primary);
-        }
-
-        /* ── Plugin cards ──────────────────────────────────────────────── */
-        .plugin-card {
-            background: rgba(30, 41, 59, 0.8);
-            border: 1px solid var(--surface-border);
-            border-radius: 10px;
-            padding: 1rem;
-            margin: 0.5rem 0;
-            border-left: 4px solid var(--primary-color);
-            transition: all 0.2s ease;
-        }
-
-        .plugin-active {
-            border-left-color: var(--success-color);
-            background: rgba(16, 185, 129, 0.08);
-        }
-
-        /* ── Benchmark / misc panels ───────────────────────────────────── */
-        .benchmark-results {
-            background: rgba(15, 23, 42, 0.8);
-            border: 1px solid var(--surface-border);
-            border-radius: 10px;
-            padding: 1rem;
-            margin-top: 1rem;
-            max-height: 400px;
-            overflow-y: auto;
-        }
-
-        /* ── Stats metric cards (Task 4) ───────────────────────────────── */
-        .performance-metrics {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-            gap: 1rem;
-            margin: 1rem 0;
-        }
-
-        .metric-card {
+        /* ── App shell ── */
+        .app-shell {
             position: relative;
-            background: rgba(15, 23, 42, 0.9);
-            border: 1px solid transparent;
-            border-radius: 12px;
-            padding: 1.2rem 1rem;
-            text-align: center;
-            box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
-            background-clip: padding-box;
-            transition: all 0.25s ease;
+            z-index: 10;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ══ TOP COMMAND BAR ══ */
+        .cmd-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 2rem;
+            height: 56px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            flex-shrink: 0;
+        }
+
+        .cmd-bar::after {
+            content: '';
+            position: absolute;
+            bottom: 0; left: 0; right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, var(--amber), transparent);
+            opacity: 0.6;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .brand-icon {
+            width: 32px;
+            height: 32px;
+            background: var(--amber);
+            clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            color: var(--void);
+            position: relative;
+        }
+
+        .brand-icon::before {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            background: var(--amber);
+            clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+            opacity: 0.15;
+        }
+
+        .brand-name {
+            font-family: var(--condensed);
+            font-size: 1.5rem;
+            font-weight: 700;
+            letter-spacing: 0.15em;
+            color: var(--text-hi);
+        }
+
+        .brand-name span {
+            color: var(--amber);
+        }
+
+        .brand-sub {
+            font-family: var(--mono);
+            font-size: 0.6rem;
+            color: var(--text-dim);
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            margin-top: -4px;
+        }
+
+        .cmd-indicators {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .indicator {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.25rem 0.75rem;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 2px;
+            font-family: var(--mono);
+            font-size: 0.68rem;
+            color: var(--text-mid);
+            letter-spacing: 0.05em;
+            transition: all 0.2s;
+        }
+
+        .indicator-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--text-dim);
+        }
+
+        .indicator-dot.online {
+            background: var(--jade);
+            box-shadow: 0 0 6px var(--jade);
+            animation: blink 2s ease-in-out infinite;
+        }
+
+        .indicator-dot.warn {
+            background: var(--amber);
+            box-shadow: 0 0 6px var(--amber);
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+
+        /* ══ MAIN WORKSPACE ══ */
+        .workspace {
+            display: grid;
+            grid-template-columns: 1fr 320px;
+            grid-template-rows: 1fr;
+            gap: 0;
+            flex: 1;
+            min-height: calc(100vh - 56px);
+        }
+
+        /* ══ PRIMARY PANEL ══ */
+        .primary-panel {
+            background: var(--panel);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
             overflow: hidden;
         }
 
-        /* Decorative icon in top-right corner */
-        .metric-card::before {
-            content: attr(data-icon);
-            font-family: 'Font Awesome 6 Free';
-            font-weight: 900;
-            position: absolute;
-            top: 6px;
-            right: 10px;
-            font-size: 2rem;
-            opacity: 0.08;
-            color: var(--primary-color);
-            pointer-events: none;
+        /* Panel header / tab bar */
+        .panel-tabs {
+            display: flex;
+            align-items: stretch;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            padding: 0 1.5rem;
+            gap: 0;
         }
 
-        /* Gradient border simulation */
-        .metric-card::after {
+        .panel-tab {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.875rem 1.25rem;
+            font-family: var(--condensed);
+            font-size: 0.8rem;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            cursor: pointer;
+            border: none;
+            background: none;
+            border-bottom: 2px solid transparent;
+            transition: all 0.2s;
+            position: relative;
+            top: 1px;
+        }
+
+        .panel-tab:hover {
+            color: var(--text-mid);
+        }
+
+        .panel-tab.active {
+            color: var(--amber);
+            border-bottom-color: var(--amber);
+        }
+
+        .panel-tab i { font-size: 0.75rem; }
+
+        /* Panel body */
+        .panel-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1.75rem;
+            scrollbar-width: thin;
+            scrollbar-color: var(--panel-light) transparent;
+        }
+
+        .panel-body::-webkit-scrollbar { width: 4px; }
+        .panel-body::-webkit-scrollbar-track { background: transparent; }
+        .panel-body::-webkit-scrollbar-thumb { background: var(--panel-light); border-radius: 2px; }
+
+        .tab-pane { display: none; }
+        .tab-pane.active { display: block; }
+
+        /* ══ DIAGNOSTIC INPUT SECTION ══ */
+        .section-label {
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            font-weight: 500;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
+            color: var(--amber);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .section-label::after {
             content: '';
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(90deg, var(--border-hi), transparent);
+        }
+
+        .input-frame {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            position: relative;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        .input-frame:focus-within {
+            border-color: var(--border-hi);
+            box-shadow: 0 0 0 3px var(--amber-dim), inset 0 0 20px rgba(245,166,35,0.02);
+        }
+
+        .input-frame::before {
+            content: attr(data-label);
+            position: absolute;
+            top: -1px; left: 12px;
+            transform: translateY(-50%);
+            background: var(--surface);
+            padding: 0 4px;
+            font-family: var(--mono);
+            font-size: 0.6rem;
+            letter-spacing: 0.15em;
+            color: var(--amber);
+            text-transform: uppercase;
+        }
+
+        .diag-input {
+            width: 100%;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: var(--text-hi);
+            font-family: var(--mono);
+            font-size: 0.82rem;
+            line-height: 1.7;
+            resize: none;
+            padding: 1.25rem 1rem;
+            min-height: 140px;
+        }
+
+        .diag-input::placeholder {
+            color: var(--text-dim);
+            font-style: italic;
+        }
+
+        /* ── Safety toggle ── */
+        .safety-row {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            padding: 0.75rem 1rem;
+            background: rgba(167,139,250,0.05);
+            border: 1px solid rgba(167,139,250,0.15);
+            border-radius: 4px;
+        }
+
+        .toggle-track {
+            width: 40px;
+            height: 22px;
+            background: var(--panel-light);
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            position: relative;
+            cursor: pointer;
+            transition: background 0.2s, border-color 0.2s;
+            flex-shrink: 0;
+        }
+
+        .toggle-track.on {
+            background: rgba(167,139,250,0.25);
+            border-color: var(--violet);
+        }
+
+        .toggle-thumb {
+            position: absolute;
+            top: 2px; left: 2px;
+            width: 16px; height: 16px;
+            border-radius: 50%;
+            background: var(--text-dim);
+            transition: transform 0.2s, background 0.2s;
+        }
+
+        .toggle-track.on .toggle-thumb {
+            transform: translateX(18px);
+            background: var(--violet);
+            box-shadow: 0 0 8px var(--violet);
+        }
+
+        #safetyToggle { display: none; }
+
+        .safety-label {
+            font-family: var(--condensed);
+            font-size: 0.8rem;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            color: var(--text-hi);
+        }
+
+        .safety-desc {
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            color: var(--text-dim);
+            margin-top: 1px;
+        }
+
+        /* ── Upload zone ── */
+        .upload-zone {
+            border: 1px dashed var(--border);
+            border-radius: 4px;
+            padding: 1rem;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            position: relative;
+            background: var(--surface);
+        }
+
+        .upload-zone:hover {
+            border-color: var(--border-hi);
+            background: var(--amber-dim);
+        }
+
+        .upload-zone input {
             position: absolute;
             inset: 0;
-            border-radius: 12px;
-            padding: 1px;
-            background: linear-gradient(135deg, rgba(59, 130, 246, 0.4), rgba(139, 92, 246, 0.2));
-            -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-            -webkit-mask-composite: xor;
-            mask-composite: exclude;
-            pointer-events: none;
+            opacity: 0;
+            cursor: pointer;
         }
 
-        .metric-card:hover {
-            box-shadow: 0 0 20px rgba(59, 130, 246, 0.25), 0 4px 16px rgba(0, 0, 0, 0.4);
-            transform: translateY(-2px);
-        }
-
-        .metric-value {
-            font-size: 1.75rem;
-            font-weight: 800;
-            color: var(--primary-color);
-            line-height: 1;
+        .upload-icon {
+            font-size: 1.5rem;
+            color: var(--text-dim);
             margin-bottom: 0.25rem;
         }
 
-        .metric-label {
-            font-size: 0.82rem;
-            color: var(--text-muted);
+        .upload-text {
+            font-family: var(--mono);
+            font-size: 0.68rem;
+            color: var(--text-dim);
+            letter-spacing: 0.05em;
+        }
+
+        .divider-or {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            color: var(--text-dim);
+            letter-spacing: 0.15em;
+        }
+        .divider-or::before, .divider-or::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: var(--border);
+        }
+
+        /* ── Action buttons ── */
+        .btn-primary-diag {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.7rem 1.75rem;
+            background: var(--amber);
+            color: var(--void);
+            border: none;
+            border-radius: 3px;
+            font-family: var(--condensed);
+            font-size: 0.9rem;
+            font-weight: 700;
+            letter-spacing: 0.12em;
             text-transform: uppercase;
-            letter-spacing: 0.04em;
+            cursor: pointer;
+            transition: all 0.15s;
+            position: relative;
+            overflow: hidden;
         }
 
-        /* ── Input fields ──────────────────────────────────────────────── */
-        .error-input,
-        .form-control,
-        .form-select {
-            background: var(--input-bg) !important;
-            border: 1px solid var(--input-border) !important;
-            color: var(--text-primary) !important;
-            border-radius: 10px;
-            transition: all 0.2s ease;
+        .btn-primary-diag::before {
+            content: '';
+            position: absolute;
+            top: 0; left: -100%;
+            width: 100%; height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.15), transparent);
+            transition: left 0.4s;
         }
 
-        .error-input {
-            border-radius: 15px !important;
-            border-width: 2px !important;
-            min-height: 120px;
+        .btn-primary-diag:hover {
+            background: #FFB830;
+            box-shadow: 0 0 20px var(--amber-glow), 0 4px 12px rgba(0,0,0,0.4);
+            transform: translateY(-1px);
         }
 
-        .form-control::placeholder,
-        .error-input::placeholder {
-            color: #64748b;
+        .btn-primary-diag:hover::before { left: 100%; }
+
+        .btn-primary-diag:active { transform: translateY(0); }
+
+        .btn-primary-diag.loading {
+            pointer-events: none;
+            opacity: 0.8;
+            animation: amber-pulse 1.2s ease-in-out infinite;
         }
 
-        .error-input:focus,
-        .form-control:focus,
-        .form-select:focus {
-            border-color: var(--primary-color) !important;
-            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2) !important;
-            background: var(--input-bg) !important;
-            color: var(--text-primary) !important;
-            outline: none;
+        .btn-primary-diag.loading .btn-label-text { display: none; }
+
+        .btn-primary-diag.loading::after {
+            content: 'SCANNING...';
+            animation: scan-dots 1.4s steps(4, end) infinite;
         }
 
-        /* ── Solution card outer wrapper ───────────────────────────────── */
+        @keyframes scan-dots {
+            0%   { content: 'SCANNING.  '; }
+            25%  { content: 'SCANNING.. '; }
+            50%  { content: 'SCANNING...'; }
+            75%  { content: 'SCANNING.. '; }
+        }
+
+        @keyframes amber-pulse {
+            0%, 100% { box-shadow: 0 0 0 0 var(--amber-glow); }
+            50% { box-shadow: 0 0 0 8px transparent; }
+        }
+
+        .btn-ghost {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.7rem 1.25rem;
+            background: transparent;
+            color: var(--text-mid);
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            font-family: var(--condensed);
+            font-size: 0.9rem;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .btn-ghost:hover {
+            border-color: var(--border-hi);
+            color: var(--text-hi);
+            background: var(--amber-dim);
+        }
+
+        /* ── Quick examples ── */
+        .quick-examples {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.4rem;
+        }
+
+        .example-chip {
+            padding: 0.3rem 0.75rem;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 2px;
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            color: var(--text-mid);
+            cursor: pointer;
+            transition: all 0.15s;
+            letter-spacing: 0.03em;
+        }
+
+        .example-chip:hover {
+            border-color: var(--amber);
+            color: var(--amber);
+            background: var(--amber-dim);
+        }
+
+        /* ══ RESULTS SECTION ══ */
+        .results-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1rem;
+        }
+
+        .result-count-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.25rem 0.75rem;
+            background: var(--jade-dim);
+            border: 1px solid rgba(0,212,168,0.3);
+            border-radius: 2px;
+            font-family: var(--mono);
+            font-size: 0.7rem;
+            color: var(--jade);
+            font-weight: 500;
+        }
+
+        /* Solution cards */
         .solution-card {
-            border-left: 5px solid var(--success-color);
-            background: rgba(16, 185, 129, 0.06);
-            border: 1px solid rgba(16, 185, 129, 0.2);
-            border-left-width: 5px;
-            border-radius: 15px;
-            padding: 1.5rem;
-            margin: 1rem 0;
-            animation: slideIn 0.5s ease-out;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            margin-bottom: 0.75rem;
+            position: relative;
+            overflow: hidden;
+            animation: radar-ping 0.4s ease-out both;
         }
 
-        /* ── Solution items (Task 5) ───────────────────────────────────── */
-        .solution-item {
-            background: rgba(15, 23, 42, 0.7);
-            border-radius: 10px;
-            padding: 1rem;
-            margin: 0.5rem 0;
-            border-left: 3px solid var(--primary-color);
-            border-top: 1px solid var(--surface-border);
-            border-right: 1px solid var(--surface-border);
-            border-bottom: 1px solid var(--surface-border);
-            transition: all 0.2s ease;
+        @keyframes radar-ping {
+            from { opacity: 0; transform: translateX(-12px); }
+            to { opacity: 1; transform: translateX(0); }
         }
 
-        .solution-item:hover {
-            background: rgba(30, 41, 59, 0.9);
-            transform: translateX(2px);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        .solution-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0;
+            width: 3px;
+            height: 100%;
+            background: var(--jade);
         }
 
-        /* Source-based left-border color for solution items */
-        .solution-item.source-claude   { border-left-color: var(--claude-color); }
-        .solution-item.source-gemini   { border-left-color: var(--gemini-color); }
-        .solution-item.source-database { border-left-color: var(--primary-color); }
+        .solution-card.source-claude::before { background: var(--violet); }
+        .solution-card.source-gemini::before { background: var(--sky); }
+        .solution-card.source-database::before { background: var(--jade); }
 
-        /* Terminal-style code block inside solution items */
-        .solution-item code.small {
+        .solution-card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.875rem 1rem 0.5rem 1.25rem;
+            gap: 0.75rem;
+        }
+
+        .solution-title-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .sol-num {
+            font-family: var(--mono);
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: var(--text-dim);
+            letter-spacing: 0.1em;
+        }
+
+        .sol-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            padding: 0.15rem 0.5rem;
+            border-radius: 2px;
+            font-family: var(--mono);
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+
+        .badge-kb {
+            background: rgba(0,212,168,0.1);
+            border: 1px solid rgba(0,212,168,0.3);
+            color: var(--jade);
+        }
+
+        .badge-claude {
+            background: rgba(167,139,250,0.1);
+            border: 1px solid rgba(167,139,250,0.3);
+            color: var(--violet);
+        }
+
+        .badge-gemini {
+            background: rgba(56,189,248,0.1);
+            border: 1px solid rgba(56,189,248,0.3);
+            color: var(--sky);
+        }
+
+        .badge-verified {
+            background: rgba(0,212,168,0.08);
+            border: 1px solid rgba(0,212,168,0.25);
+            color: var(--jade);
+        }
+
+        .success-rate-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            padding: 0.15rem 0.5rem;
+            border-radius: 2px;
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            font-weight: 700;
+        }
+
+        .rate-hi { background: rgba(0,212,168,0.1); color: var(--jade); border: 1px solid rgba(0,212,168,0.25); }
+        .rate-mid { background: rgba(245,166,35,0.1); color: var(--amber); border: 1px solid rgba(245,166,35,0.25); }
+        .rate-lo { background: rgba(100,100,120,0.1); color: var(--text-dim); border: 1px solid var(--border); }
+
+        .solution-card-body {
+            padding: 0 1.25rem 0.875rem 1.25rem;
+        }
+
+        .sol-desc {
+            font-family: var(--condensed);
+            font-size: 0.9rem;
+            color: var(--text-mid);
+            margin-bottom: 0.6rem;
+            line-height: 1.4;
+        }
+
+        .sol-command {
             display: block;
-            background: #0d1117;
-            color: #3fb950;
-            font-family: 'Courier New', 'Consolas', monospace;
-            font-size: 0.82rem;
-            padding: 0.6rem 0.9rem;
-            border-radius: 6px;
-            border: 1px solid #30363d;
-            margin-bottom: 0.5rem;
+            background: var(--void);
+            border: 1px solid rgba(0,212,168,0.2);
+            border-left: 3px solid var(--jade);
+            padding: 0.6rem 0.875rem;
+            font-family: var(--mono);
+            font-size: 0.75rem;
+            color: #5AE6C8;
+            border-radius: 2px;
+            margin-bottom: 0.6rem;
             white-space: pre-wrap;
             word-break: break-all;
         }
 
-        /* ── Animations ────────────────────────────────────────────────── */
-        @keyframes fadeInUp {
-            from { opacity: 0; transform: translateY(16px); }
-            to   { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes shimmer {
-            0%   { background-position: -400px 0; }
-            100% { background-position: 400px 0; }
-        }
-        @keyframes slideIn {
-            from { opacity: 0; transform: translateY(20px); }
-            to   { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes spin {
-            0%   { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
+        .sol-command.cmd-claude { border-left-color: var(--violet); color: #C4B5FD; }
+        .sol-command.cmd-gemini { border-left-color: var(--sky); color: #93C5FD; }
+
+        .sol-claude-note {
+            font-family: var(--mono);
+            font-size: 0.7rem;
+            color: var(--violet);
+            padding: 0.4rem 0.75rem;
+            background: rgba(167,139,250,0.06);
+            border-radius: 2px;
+            margin-bottom: 0.5rem;
+            border-left: 2px solid rgba(167,139,250,0.4);
         }
 
-        /* ── Analyze button loading animation (Task 3) ─────────────────── */
-        @keyframes dotCycle {
-            0%   { content: '.  '; }
-            33%  { content: '.. '; }
-            66%  { content: '...'; }
-            100% { content: '.  '; }
-        }
-
-        @keyframes pulseRing {
-            0%   { box-shadow: 0 0 0 0   rgba(59, 130, 246, 0.55), 0 0 20px rgba(59, 130, 246, 0.3); }
-            70%  { box-shadow: 0 0 0 12px rgba(59, 130, 246, 0), 0 0 20px rgba(59, 130, 246, 0.3); }
-            100% { box-shadow: 0 0 0 0   rgba(59, 130, 246, 0), 0 0 20px rgba(59, 130, 246, 0.3); }
-        }
-
-        #analyzeBtn.is-loading {
-            pointer-events: none;
-            opacity: 0.85;
-            animation: pulseRing 1.2s ease-out infinite;
-        }
-
-        /* Hide the inner text when loading; show "Analyzing" via pseudo */
-        #analyzeBtn.is-loading .btn-label-text {
-            visibility: hidden;
-            position: absolute;
-        }
-
-        #analyzeBtn.is-loading::after {
-            content: 'Analyzing.  ';
-            display: inline-block;
-            white-space: pre;
-            animation: dotCycle 1.2s steps(1, end) infinite;
-            font-weight: 600;
-        }
-
-        /* ── Skeleton ──────────────────────────────────────────────────── */
-        .skeleton {
-            background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
-            background-size: 400px 100%;
-            animation: shimmer 1.4s infinite;
-            border-radius: 6px;
-            height: 14px;
-            margin-bottom: 8px;
-        }
-        .skeleton-card {
-            padding: 16px;
-            border: 1px solid #334155;
-            border-radius: 8px;
-            margin-bottom: 10px;
-        }
-
-        /* ── AI Activity Log ───────────────────────────────────────────── */
-        .ai-activity-log {
-            background: #0d1117;
-            border: 1px solid #30363d;
-            border-radius: 8px;
-            font-family: 'Courier New', monospace;
-            font-size: 0.78rem;
-            max-height: 220px;
-            overflow-y: auto;
-            padding: 12px;
-        }
-        .ai-log-entry { border-bottom: 1px solid #21262d; padding: 6px 0; color: #8b949e; }
-        .ai-log-entry:last-child { border-bottom: none; }
-        .ai-log-entry .log-time    { color: #388bfd; }
-        .ai-log-entry .log-source  { color: #3fb950; }
-        .ai-log-entry .log-claude  { color: #bc8cff; }
-        .ai-log-entry .log-fallback{ color: #f78166; }
-
-        /* ── Activity log sidebar ──────────────────────────────────────── */
-        .logs-section {
-            max-height: 300px;
-            overflow-y: auto;
-            background: #0d1117;
-            color: #3fb950;
-            font-family: 'Courier New', monospace;
-            border-radius: 10px;
-            padding: 1rem;
-            border: 1px solid #30363d;
-        }
-
-        /* ── Buttons (Task 2) ──────────────────────────────────────────── */
-        .btn-enhanced {
-            border-radius: 12px;
-            padding: 12px 30px;
-            font-weight: 600;
-            transition: all 0.2s ease;
-        }
-
-        .btn-enhanced:hover {
-            transform: translateY(-1px);
-        }
-
-        /* Primary buttons */
-        .btn-primary,
-        .btn-primary.btn-enhanced {
-            background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
-            border: none;
-            color: #fff;
-            transition: all 0.2s ease;
-        }
-        .btn-primary:hover,
-        .btn-primary.btn-enhanced:hover {
-            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-            box-shadow: 0 0 20px rgba(59, 130, 246, 0.3);
-            transform: translateY(-1px);
-            color: #fff;
-        }
-        .btn-primary:active { transform: translateY(0); }
-
-        /* Success buttons */
-        .btn-success,
-        .btn-success.btn-enhanced {
-            background: linear-gradient(135deg, #059669 0%, #047857 100%);
-            border: none;
-            color: #fff;
-            transition: all 0.2s ease;
-        }
-        .btn-success:hover,
-        .btn-success.btn-enhanced:hover {
-            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-            box-shadow: 0 0 16px rgba(16, 185, 129, 0.3);
-            transform: translateY(-1px);
-            color: #fff;
-        }
-
-        /* Outline variants */
-        .btn-outline-primary {
-            border-color: #3b82f6;
-            color: #3b82f6;
-            transition: all 0.2s ease;
-        }
-        .btn-outline-primary:hover {
-            background: rgba(59, 130, 246, 0.15);
-            border-color: #3b82f6;
-            color: #93c5fd;
-            transform: translateY(-1px);
-        }
-
-        .btn-outline-secondary {
-            border-color: #475569;
-            color: var(--text-muted);
-            transition: all 0.2s ease;
-        }
-        .btn-outline-secondary:hover {
-            background: rgba(71, 85, 105, 0.25);
-            border-color: #64748b;
-            color: var(--text-primary);
-            transform: translateY(-1px);
-        }
-
-        .btn-outline-success {
-            border-color: #10b981;
-            color: #10b981;
-            transition: all 0.2s ease;
-        }
-        .btn-outline-success:hover {
-            background: rgba(16, 185, 129, 0.12);
-            border-color: #10b981;
-            color: #6ee7b7;
-            transform: translateY(-1px);
-        }
-
-        .btn-outline-danger {
-            border-color: #f43f5e;
-            color: #f43f5e;
-            transition: all 0.2s ease;
-        }
-        .btn-outline-danger:hover {
-            background: rgba(244, 63, 94, 0.12);
-            color: #fda4af;
-            transform: translateY(-1px);
-        }
-
-        .btn-outline-warning {
-            border-color: #f59e0b;
-            color: #f59e0b;
-            transition: all 0.2s ease;
-        }
-        .btn-outline-warning:hover {
-            background: rgba(245, 158, 11, 0.12);
-            color: #fcd34d;
-            transform: translateY(-1px);
-        }
-
-        .btn-outline-light {
-            border-color: #475569;
-            color: var(--text-muted);
-            transition: all 0.2s ease;
-        }
-        .btn-outline-light:hover {
-            background: rgba(148, 163, 184, 0.1);
-            color: var(--text-primary);
-            transform: translateY(-1px);
-        }
-
-        .btn-secondary {
-            background: #334155;
-            border-color: #475569;
-            color: var(--text-primary);
-            transition: all 0.2s ease;
-        }
-        .btn-secondary:hover {
-            background: #475569;
-            transform: translateY(-1px);
-        }
-
-        /* ── Loading overlay ───────────────────────────────────────────── */
-        .loading-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.65);
-            display: none;
-            justify-content: center;
+        .solution-actions {
+            display: flex;
             align-items: center;
-            z-index: 9999;
-            backdrop-filter: blur(4px);
+            gap: 0.5rem;
+            flex-wrap: wrap;
         }
 
-        .loading-content {
-            background: rgba(15, 23, 42, 0.95);
-            border: 1px solid var(--surface-border);
-            padding: 2rem;
-            border-radius: 15px;
-            text-align: center;
-            color: var(--text-primary);
+        .btn-execute {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.35rem 0.875rem;
+            background: var(--jade);
+            color: var(--void);
+            border: none;
+            border-radius: 2px;
+            font-family: var(--condensed);
+            font-size: 0.75rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            cursor: pointer;
+            transition: all 0.15s;
         }
 
-        /* ── Navigation tabs ───────────────────────────────────────────── */
-        .nav-tabs {
-            border-bottom: 1px solid #334155;
-        }
-        .nav-tabs .nav-link {
-            border-radius: 10px 10px 0 0;
-            color: var(--text-muted);
-            border-color: transparent;
-            transition: all 0.2s ease;
-        }
-        .nav-tabs .nav-link:hover {
-            color: var(--text-primary);
-            background: rgba(59, 130, 246, 0.08);
-            border-color: transparent;
-        }
-        .nav-tabs .nav-link.active {
-            background: var(--primary-color);
-            color: #fff;
-            border-color: var(--primary-color);
+        .btn-execute:hover {
+            background: #00F0C0;
+            box-shadow: 0 0 12px var(--jade-glow);
         }
 
-        /* ── Log entries ───────────────────────────────────────────────── */
-        .log-entry {
-            padding: 0.25rem 0;
-            border-bottom: 1px solid #1e293b;
-            word-wrap: break-word;
-            font-size: 0.8rem;
+        .btn-feedback {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.35rem 0.75rem;
+            background: transparent;
+            border: 1px solid var(--border);
+            border-radius: 2px;
+            font-family: var(--condensed);
+            font-size: 0.72rem;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            cursor: pointer;
+            transition: all 0.15s;
+            color: var(--text-dim);
         }
 
-        .log-timestamp { color: #475569; }
-        .log-level-INFO    { color: #3fb950; }
-        .log-level-WARNING { color: #f59e0b; }
-        .log-level-ERROR   { color: #f43f5e; }
-
-        /* ── Command preview / code blocks ─────────────────────────────── */
-        .command-preview {
-            background: #0d1117;
-            color: #e6edf3;
-            border-radius: 10px;
-            padding: 1rem;
-            font-family: 'Courier New', monospace;
-            border-left: 4px solid var(--warning-color);
-            font-size: 0.88rem;
+        .btn-feedback.fixed:hover {
+            border-color: var(--jade);
+            color: var(--jade);
+            background: var(--jade-dim);
         }
 
-        pre {
-            background: #0d1117!important;
-            color: #e6edf3!important;
-            border: 1px solid #30363d;
-            border-radius: 8px;
+        .btn-feedback.broken:hover {
+            border-color: var(--crimson);
+            color: var(--crimson);
+            background: var(--crimson-dim);
+        }
+
+        /* ── Execute All button row ── */
+        .exec-all-row {
+            display: flex;
+            gap: 0.5rem;
+            padding-top: 0.5rem;
+        }
+
+        .btn-exec-all {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.6rem 1.5rem;
+            background: rgba(245,166,35,0.12);
+            border: 1px solid var(--amber);
+            color: var(--amber);
+            border-radius: 3px;
+            font-family: var(--condensed);
             font-size: 0.82rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            cursor: pointer;
+            transition: all 0.15s;
         }
 
-        code {
-            background: #0d1117;
-            color: #e6edf3;
+        .btn-exec-all:hover {
+            background: var(--amber);
+            color: var(--void);
+            box-shadow: 0 0 16px var(--amber-glow);
+        }
+
+        /* ── Error display ── */
+        .error-alert {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            padding: 1rem;
+            background: var(--crimson-dim);
+            border: 1px solid rgba(255,51,85,0.3);
+            border-left: 3px solid var(--crimson);
             border-radius: 4px;
-            padding: 0.1em 0.35em;
-            font-size: 0.85em;
+            font-family: var(--mono);
+            font-size: 0.78rem;
+            color: #FF8099;
         }
 
-        /* ── Execution results ─────────────────────────────────────────── */
-        .execution-results {
-            background: rgba(15, 23, 42, 0.6);
-            border: 1px solid var(--surface-border);
-            border-radius: 10px;
-            padding: 1rem;
-            margin-top: 1rem;
+        /* ══ AI ACTIVITY LOG (inline panel) ══ */
+        .activity-log-panel {
+            margin-top: 1.5rem;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            overflow: hidden;
         }
 
-        /* ── Plugin selector / misc panels ────────────────────────────── */
-        .plugin-selector {
-            background: rgba(15, 23, 42, 0.5);
-            border: 1px solid var(--surface-border);
-            border-radius: 10px;
-            padding: 1rem;
-            margin: 1rem 0;
+        .log-panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.5rem 0.875rem;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            cursor: pointer;
         }
 
-        /* ── Alert overrides ───────────────────────────────────────────── */
-        .alert-info {
-            background: rgba(6, 182, 212, 0.1);
-            border-color: rgba(6, 182, 212, 0.25);
-            color: #67e8f9;
-        }
-        .alert-warning {
-            background: rgba(245, 158, 11, 0.1);
-            border-color: rgba(245, 158, 11, 0.25);
-            color: #fcd34d;
-        }
-        .alert-danger {
-            background: rgba(244, 63, 94, 0.1);
-            border-color: rgba(244, 63, 94, 0.25);
-            color: #fda4af;
-        }
-        .alert-success {
-            background: rgba(16, 185, 129, 0.1);
-            border-color: rgba(16, 185, 129, 0.25);
-            color: #6ee7b7;
-        }
-        .alert-secondary {
-            background: rgba(71, 85, 105, 0.2);
-            border-color: rgba(71, 85, 105, 0.3);
-            color: var(--text-muted);
-        }
-
-        /* ── Modal overrides ───────────────────────────────────────────── */
-        .modal-content {
-            background: rgba(15, 23, 42, 0.97);
-            border: 1px solid var(--surface-border);
-            color: var(--text-primary);
-        }
-        .modal-header {
-            border-bottom: 1px solid var(--surface-border);
-        }
-        .modal-header.bg-warning {
-            background: rgba(245, 158, 11, 0.15) !important;
-            border-bottom: 1px solid rgba(245, 158, 11, 0.3);
-            color: #fcd34d;
-        }
-        .modal-footer {
-            border-top: 1px solid var(--surface-border);
-        }
-        .btn-close {
-            filter: invert(1) brightness(0.7);
-        }
-
-        /* Form check label */
-        .form-check-label { color: var(--text-primary); }
-        .form-check-input {
-            background-color: #334155;
-            border-color: #475569;
-        }
-        .form-check-input:checked {
-            background-color: var(--primary-color);
-            border-color: var(--primary-color);
-        }
-
-        /* Table overrides for System Status */
-        .table {
-            color: var(--text-primary);
-        }
-        .table thead th {
-            border-bottom-color: #334155;
-            color: var(--text-muted);
-            font-size: 0.82rem;
+        .log-panel-title {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            color: var(--amber);
+            letter-spacing: 0.12em;
             text-transform: uppercase;
         }
-        .table td { border-color: #1e293b; }
 
-        /* Badge secondary text fix */
-        .badge.bg-secondary { color: #fff; }
-
-        /* ── Loading spinner ───────────────────────────────────────────── */
-        .loading-spinner {
-            animation: spin 1s linear infinite;
+        .log-panel-title .pulse-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            background: var(--amber);
+            animation: blink 1.5s infinite;
         }
 
-        /* ── Text overrides ────────────────────────────────────────────── */
-        .text-muted { color: var(--text-muted) !important; }
-        h1, h2, h3, h4, h5, h6 { color: var(--text-primary); }
-        small { color: var(--text-muted); }
-
-        /* Safety toggle row */
-        div[style*="rgba(59,130,246,0.08)"] {
-            background: rgba(59, 130, 246, 0.08) !important;
-            border: 1px solid rgba(59, 130, 246, 0.2) !important;
+        .ai-terminal {
+            background: var(--void);
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            max-height: 200px;
+            overflow-y: auto;
+            padding: 0.75rem;
+            scrollbar-width: thin;
+            scrollbar-color: var(--panel) transparent;
         }
+
+        .ai-log-entry {
+            padding: 4px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.03);
+            color: var(--text-dim);
+            line-height: 1.5;
+        }
+
+        .ai-log-entry:last-child { border-bottom: none; }
+        .log-ts { color: #38BDF8; }
+        .log-src { color: #00D4A8; }
+        .log-cl  { color: var(--violet); }
+        .log-fb  { color: var(--crimson); }
+        .log-safe{ color: var(--violet); }
+        .log-body{ color: var(--text-hi); }
+
+        /* ══ SYSTEM STATUS TAB ══ */
+        .sys-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 0.75rem;
+            margin-bottom: 1rem;
+        }
+
+        .sys-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 1rem;
+            transition: border-color 0.2s;
+        }
+
+        .sys-card:hover { border-color: var(--border-hi); }
+
+        .sys-card-icon {
+            font-size: 1.1rem;
+            color: var(--amber);
+            margin-bottom: 0.5rem;
+        }
+
+        .sys-card-label {
+            font-family: var(--mono);
+            font-size: 0.6rem;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            margin-bottom: 0.4rem;
+        }
+
+        .sys-card-value {
+            font-family: var(--mono);
+            font-size: 0.8rem;
+            color: var(--text-hi);
+            font-weight: 500;
+        }
+
+        .sys-card-full {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 1rem;
+        }
+
+        /* Process table */
+        .proc-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-family: var(--mono);
+            font-size: 0.72rem;
+        }
+
+        .proc-table thead th {
+            text-align: left;
+            padding: 0.35rem 0.5rem;
+            color: var(--text-dim);
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            font-size: 0.6rem;
+            border-bottom: 1px solid var(--border);
+            font-weight: 500;
+        }
+
+        .proc-table tbody td {
+            padding: 0.35rem 0.5rem;
+            color: var(--text-hi);
+            border-bottom: 1px solid rgba(255,255,255,0.03);
+        }
+
+        .proc-table tbody tr:hover td { background: var(--amber-dim); }
+
+        /* ══ RIGHT RAIL — SIDEBAR ══ */
+        .sidebar {
+            background: var(--surface);
+            border-left: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .sidebar-section {
+            border-bottom: 1px solid var(--border);
+            padding: 1rem;
+        }
+
+        .sidebar-section:last-child { border-bottom: none; flex: 1; }
+
+        .sidebar-title {
+            font-family: var(--mono);
+            font-size: 0.6rem;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
+            color: var(--amber);
+            margin-bottom: 0.875rem;
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        /* Metrics */
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .metric-tile {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            padding: 0.75rem 0.5rem;
+            text-align: center;
+        }
+
+        .metric-val {
+            font-family: var(--mono);
+            font-size: 1.4rem;
+            font-weight: 700;
+            color: var(--amber);
+            line-height: 1;
+            margin-bottom: 0.2rem;
+        }
+
+        .metric-key {
+            font-family: var(--mono);
+            font-size: 0.58rem;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-dim);
+        }
+
+        .metric-tile.jade .metric-val { color: var(--jade); }
+        .metric-tile.violet .metric-val { color: var(--violet); font-size: 0.95rem; }
+        .metric-tile.span2 { grid-column: span 2; }
+
+        /* Sidebar activity log */
+        .sidebar-log-scroll {
+            overflow-y: auto;
+            max-height: 240px;
+            scrollbar-width: thin;
+            scrollbar-color: var(--panel) transparent;
+        }
+
+        .sidebar-log-entry {
+            display: flex;
+            gap: 0.4rem;
+            padding: 0.3rem 0;
+            border-bottom: 1px solid rgba(255,255,255,0.03);
+            font-family: var(--mono);
+            font-size: 0.65rem;
+            line-height: 1.4;
+            word-break: break-word;
+        }
+
+        .sidebar-log-entry:last-child { border-bottom: none; }
+
+        .slog-ts { color: var(--text-dim); flex-shrink: 0; }
+        .slog-level-INFO    { color: var(--jade); }
+        .slog-level-WARNING { color: var(--amber); }
+        .slog-level-ERROR   { color: var(--crimson); }
+        .slog-msg { color: var(--text-mid); }
+
+        .sidebar-log-filter {
+            display: flex;
+            gap: 0.3rem;
+            flex-wrap: wrap;
+            margin-bottom: 0.5rem;
+        }
+
+        .filter-chip {
+            padding: 0.15rem 0.5rem;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 2px;
+            font-family: var(--mono);
+            font-size: 0.58rem;
+            letter-spacing: 0.08em;
+            color: var(--text-dim);
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .filter-chip.active, .filter-chip:hover {
+            border-color: var(--amber);
+            color: var(--amber);
+            background: var(--amber-dim);
+        }
+
+        /* Sidebar action buttons */
+        .sidebar-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.4rem 0.75rem;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 2px;
+            font-family: var(--mono);
+            font-size: 0.62rem;
+            letter-spacing: 0.08em;
+            color: var(--text-mid);
+            cursor: pointer;
+            transition: all 0.15s;
+            text-transform: uppercase;
+        }
+
+        .sidebar-btn:hover {
+            border-color: var(--border-hi);
+            color: var(--amber);
+            background: var(--amber-dim);
+        }
+
+        .sidebar-btn.danger:hover {
+            border-color: var(--crimson);
+            color: var(--crimson);
+            background: var(--crimson-dim);
+        }
+
+        /* ══ CONFIRMATION MODAL ══ */
+        .modal-backdrop-custom {
+            position: fixed;
+            inset: 0;
+            background: rgba(6,9,17,0.85);
+            backdrop-filter: blur(4px);
+            z-index: 1040;
+            display: none;
+        }
+
+        .modal-backdrop-custom.show { display: block; }
+
+        .diag-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 1050;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+        }
+
+        .diag-modal.show { display: flex; }
+
+        .diag-modal-content {
+            background: var(--panel);
+            border: 1px solid var(--border-hi);
+            border-radius: 6px;
+            width: 100%;
+            max-width: 560px;
+            position: relative;
+            animation: modal-in 0.25s ease-out;
+        }
+
+        @keyframes modal-in {
+            from { opacity: 0; transform: scale(0.96) translateY(-12px); }
+            to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        .diag-modal-content::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 1.5rem; right: 1.5rem;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, var(--amber), transparent);
+        }
+
+        .modal-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1.25rem 1.5rem;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .modal-title-diag {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            font-family: var(--condensed);
+            font-size: 1rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--amber);
+        }
+
+        .modal-close {
+            background: none;
+            border: none;
+            color: var(--text-dim);
+            font-size: 1rem;
+            cursor: pointer;
+            padding: 0.25rem;
+            transition: color 0.15s;
+        }
+        .modal-close:hover { color: var(--text-hi); }
+
+        .modal-body-diag { padding: 1.5rem; }
+
+        .modal-alert {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            padding: 0.875rem;
+            border-radius: 3px;
+            margin-bottom: 1rem;
+            font-family: var(--mono);
+            font-size: 0.75rem;
+        }
+
+        .modal-alert.info {
+            background: rgba(56,189,248,0.08);
+            border: 1px solid rgba(56,189,248,0.25);
+            color: var(--sky);
+        }
+
+        .modal-alert.warn {
+            background: rgba(245,166,35,0.08);
+            border: 1px solid rgba(245,166,35,0.25);
+            color: var(--amber);
+        }
+
+        .modal-desc-label {
+            font-family: var(--mono);
+            font-size: 0.6rem;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: var(--text-dim);
+            margin-bottom: 0.4rem;
+        }
+
+        .modal-desc-text {
+            font-family: var(--condensed);
+            font-size: 0.95rem;
+            color: var(--text-hi);
+            margin-bottom: 1rem;
+            line-height: 1.4;
+        }
+
+        .consent-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            padding: 0.875rem;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            cursor: pointer;
+            transition: border-color 0.15s;
+        }
+
+        .consent-row:hover { border-color: var(--border-hi); }
+
+        .consent-checkbox {
+            width: 16px; height: 16px;
+            accent-color: var(--amber);
+            flex-shrink: 0;
+            margin-top: 1px;
+            cursor: pointer;
+        }
+
+        .consent-text {
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            color: var(--text-mid);
+            line-height: 1.5;
+        }
+
+        .modal-footer-diag {
+            display: flex;
+            justify-content: flex-end;
+            gap: 0.5rem;
+            padding: 1rem 1.5rem;
+            border-top: 1px solid var(--border);
+        }
+
+        /* ══ LOADING OVERLAY ══ */
+        .fm-loading {
+            position: fixed;
+            inset: 0;
+            background: rgba(6,9,17,0.88);
+            backdrop-filter: blur(6px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 9998;
+            flex-direction: column;
+            gap: 1.25rem;
+        }
+
+        .fm-loading.show { display: flex; }
+
+        .loading-ring {
+            width: 48px; height: 48px;
+            border: 2px solid var(--border);
+            border-top-color: var(--amber);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .loading-msg {
+            font-family: var(--mono);
+            font-size: 0.75rem;
+            color: var(--text-mid);
+            letter-spacing: 0.1em;
+        }
+
+        /* ══ TOAST NOTIFICATIONS ══ */
+        .toast-stack {
+            position: fixed;
+            top: 68px; right: 1.25rem;
+            z-index: 10000;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            pointer-events: none;
+        }
+
+        .fm-toast {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.6rem;
+            padding: 0.75rem 1rem;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            min-width: 260px;
+            max-width: 320px;
+            pointer-events: all;
+            animation: toast-in 0.25s ease-out;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+        }
+
+        .fm-toast.success { border-left: 3px solid var(--jade); }
+        .fm-toast.danger  { border-left: 3px solid var(--crimson); }
+        .fm-toast.info    { border-left: 3px solid var(--sky); }
+        .fm-toast.warning { border-left: 3px solid var(--amber); }
+
+        .toast-icon.success { color: var(--jade); }
+        .toast-icon.danger  { color: var(--crimson); }
+        .toast-icon.info    { color: var(--sky); }
+        .toast-icon.warning { color: var(--amber); }
+
+        .toast-text { color: var(--text-hi); flex: 1; line-height: 1.4; }
+
+        @keyframes toast-in {
+            from { opacity: 0; transform: translateX(16px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+
+        /* ══ EXECUTION RESULTS ══ */
+        .exec-result {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 1rem;
+            margin-top: 0.75rem;
+        }
+
+        .exec-result-header {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+            font-family: var(--condensed);
+            font-size: 0.85rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+
+        .exec-result-header.success { color: var(--jade); }
+        .exec-result-header.fail    { color: var(--crimson); }
+
+        .exec-output {
+            background: var(--void);
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            padding: 0.75rem;
+            font-family: var(--mono);
+            font-size: 0.72rem;
+            color: var(--text-mid);
+            white-space: pre-wrap;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+
+        /* ══ RESPONSIVE ══ */
+        @media (max-width: 900px) {
+            .workspace {
+                grid-template-columns: 1fr;
+                grid-template-rows: auto auto;
+            }
+            .sidebar {
+                border-left: none;
+                border-top: 1px solid var(--border);
+            }
+            .sys-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        @media (max-width: 600px) {
+            .cmd-bar { padding: 0 1rem; }
+            .panel-body { padding: 1rem; }
+            .cmd-indicators { display: none; }
+            .sys-grid { grid-template-columns: 1fr; }
+        }
+
+        /* ══ SKELETON LOADERS ══ */
+        .skel {
+            background: linear-gradient(90deg, var(--panel) 25%, var(--panel-light) 50%, var(--panel) 75%);
+            background-size: 400% 100%;
+            animation: skel-shimmer 1.4s infinite;
+            border-radius: 2px;
+        }
+
+        @keyframes skel-shimmer {
+            0%   { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        /* ══ MISC UTILS ══ */
+        .gap-xs  { gap: 0.35rem; }
+        .gap-sm  { gap: 0.5rem; }
+        .mt-xs   { margin-top: 0.35rem; }
+        .mt-sm   { margin-top: 0.75rem; }
+        .mt-md   { margin-top: 1.25rem; }
+        .mb-xs   { margin-bottom: 0.35rem; }
+        .mb-sm   { margin-bottom: 0.75rem; }
+        .mb-md   { margin-bottom: 1.25rem; }
+        .d-flex  { display: flex; }
+        .flex-col{ flex-direction: column; }
+        .align-center { align-items: center; }
+        .justify-between { justify-content: space-between; }
+        .w-100   { width: 100%; }
+        .flex-1  { flex: 1; }
     </style>
 </head>
 <body>
-    <!-- Loading Overlay -->
-    <div class="loading-overlay" id="loadingOverlay">
-        <div class="loading-content">
-            <div class="spinner-border text-primary" role="status">
-                <span class="visually-hidden">Loading...</span>
+<!-- Atmospheric noise overlay -->
+<div class="noise-overlay" aria-hidden="true"></div>
+
+<!-- Toast container -->
+<div class="toast-stack" id="toastStack"></div>
+
+<!-- Loading overlay -->
+<div class="fm-loading" id="loadingOverlay">
+    <div class="loading-ring"></div>
+    <div class="loading-msg" id="loadingMessage">PROCESSING...</div>
+</div>
+
+<!-- Confirmation Modal Backdrop -->
+<div class="modal-backdrop-custom" id="modalBackdrop"></div>
+
+<!-- Confirmation Modal -->
+<div class="diag-modal" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="diag-modal-content">
+        <div class="modal-head">
+            <div class="modal-title-diag" id="modalTitle">
+                <i class="fas fa-terminal"></i>
+                Execute Solution
             </div>
-            <h5 class="mt-3">Processing...</h5>
-            <p id="loadingMessage">Analyzing your issue...</p>
+            <button class="modal-close" id="modalCloseBtn" aria-label="Close">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div class="modal-body-diag">
+            <div class="modal-alert info">
+                <i class="fas fa-circle-info"></i>
+                <span>AI has prepared a system fix for your issue. Review it carefully before executing.</span>
+            </div>
+
+            <div class="modal-desc-label">SOLUTION DESCRIPTION</div>
+            <div class="modal-desc-text" id="command-description"></div>
+
+            <div class="modal-alert warn">
+                <i class="fas fa-triangle-exclamation"></i>
+                <span>This will execute system commands on your machine. Verify the description matches your issue.</span>
+            </div>
+
+            <label class="consent-row" for="understand-checkbox">
+                <input type="checkbox" id="understand-checkbox" class="consent-checkbox">
+                <span class="consent-text">I have read the description and understand this will execute system commands on my machine.</span>
+            </label>
+        </div>
+        <div class="modal-footer-diag">
+            <button class="btn-ghost" id="modalCancelBtn">
+                <i class="fas fa-times"></i> Cancel
+            </button>
+            <button class="btn-execute" id="execute-confirm" disabled style="padding: 0.5rem 1.25rem; font-size: 0.82rem;">
+                <i class="fas fa-bolt"></i> Execute
+            </button>
         </div>
     </div>
+</div>
 
-    <div class="container-fluid py-3">
-        <div class="row">
-            <!-- Main Interface -->
-            <div class="col-lg-8">
-                <div class="main-card">
-                    <!-- Header -->
-                    <div class="header-section">
-                        <div class="d-flex justify-content-between align-items-center">
-                            <div>
-                                <h1 class="mb-2">FIXMATE</h1>
-                                <p class="mb-0 opacity-75">System Issue Resolver</p>
-                            </div>
-                            <div class="status-indicators">
-                                <div class="status-badge" id="aiStatus">
-                                    <i class="fas fa-robot me-1"></i>
-                                    AI: Loading...
-                                </div>
-                                <div class="status-badge" id="pluginStatus">
-                                    <i class="fas fa-puzzle-piece me-1"></i>
-                                    Plugin: None
-                                </div>
-                                <div class="status-badge" id="systemStatus">
-                                    <i class="fas fa-server me-1"></i>
-                                    System: Online
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+<!-- App Shell -->
+<div class="app-shell">
 
-                    <!-- Main Content -->
-                    <div class="p-4">
-                        <!-- Navigation Tabs -->
-                        <ul class="nav nav-tabs mb-4" role="tablist">
-                            <li class="nav-item" role="presentation">
-                                <button class="nav-link active" id="analyze-tab" data-bs-toggle="tab" data-bs-target="#analyze-panel" type="button" role="tab">
-                                    <i class="fas fa-search me-2"></i>Issue Analysis
-                                </button>
-                            </li>
-                            <li class="nav-item" role="presentation">
-                                <button class="nav-link" id="system-tab" data-bs-toggle="tab" data-bs-target="#system-panel" type="button" role="tab">
-                                    <i class="fas fa-desktop me-2"></i>System Status
-                                </button>
-                            </li>
-                        </ul>
+    <!-- Command Bar -->
+    <header class="cmd-bar">
+        <div class="brand">
+            <div class="brand-icon">
+                <i class="fas fa-wrench" style="font-size:12px; position:relative; z-index:1;"></i>
+            </div>
+            <div>
+                <div class="brand-name">FIX<span>MATE</span></div>
+                <div class="brand-sub">AI DIAGNOSTIC SYSTEM v2.0</div>
+            </div>
+        </div>
+        <div class="cmd-indicators">
+            <div class="indicator" id="aiStatus">
+                <span class="indicator-dot warn" id="aiDot"></span>
+                <span id="aiStatusText">AI: LOADING</span>
+            </div>
+            <div class="indicator" id="systemStatus">
+                <span class="indicator-dot online"></span>
+                <span>SYSTEM: ONLINE</span>
+            </div>
+        </div>
+    </header>
 
-                        <!-- Tab Content -->
-                        <div class="tab-content">
-                            <!-- Analysis Panel -->
-                            <div class="tab-pane fade show active" id="analyze-panel" role="tabpanel">
-                                <!-- Error Input Section -->
-                                <div class="mb-4">
-                                    <h5 class="mb-3">
-                                        <i class="fas fa-exclamation-triangle text-warning me-2"></i>
-                                        Describe Your System Issue
-                                    </h5>
-                                    <textarea 
-                                        id="errorInput" 
-                                        class="form-control error-input" 
-                                        placeholder="Describe your computer problem in detail...
+    <!-- Main Workspace -->
+    <div class="workspace">
 
-Examples:
-• My screen keeps flickering and going black
-• WiFi won't connect to any network
-• Computer is running very slow and freezing
-• Getting blue screen errors
-• Audio/sound not working"
-                                    ></textarea>
+        <!-- ═══════ PRIMARY PANEL ═══════ -->
+        <main class="primary-panel">
 
-                                    <div class="d-flex align-items-center gap-3 mt-3 mb-2 p-3 rounded-3" style="background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.2);">
-                                        <div class="form-check form-switch mb-0">
-                                            <input class="form-check-input" type="checkbox" id="safetyToggle" style="width:2.5em; height:1.3em;">
-                                            <label class="form-check-label fw-semibold ms-2" for="safetyToggle">
-                                                <i class="fas fa-shield-halved me-1 text-primary"></i>Claude Safety Verification
-                                            </label>
-                                        </div>
-                                        <small class="text-muted">When ON, fixes are verified by Claude before display.</small>
-                                    </div>
-
-                                    <div class="text-center my-2 text-muted small">- OR -</div>
-                                    <div class="mb-3">
-                                        <label class="form-label text-muted small">
-                                            <i class="fas fa-image me-1"></i>Upload a screenshot of the error
-                                        </label>
-                                        <input type="file" class="form-control" id="screenshotInput" accept="image/*">
-                                        <div class="form-text">Gemini Vision will extract the visible error text.</div>
-                                    </div>
-                                    
-                                    <div class="mt-3 d-flex gap-2">
-                                        <button id="analyzeBtn" class="btn btn-primary btn-enhanced">
-                                            <span class="btn-label-text">
-                                                <i class="fas fa-search me-2"></i>Analyze Issue
-                                            </span>
-                                        </button>
-                                        <button id="clearBtn" class="btn btn-outline-secondary btn-enhanced">
-                                            <i class="fas fa-eraser me-2"></i>
-                                            Clear
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <!-- Results Section -->
-                                <div id="resultsSection" style="display: none;">
-                                    <h5 class="mb-3">
-                                        <i class="fas fa-lightbulb text-success me-2"></i>
-                                        AI Analysis Results
-                                    </h5>
-                                    <div id="resultsContainer"></div>
-                                </div>
-
-                                <!-- AI Activity Log -->
-                                <div class="mt-4">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <h6 class="mb-0" style="color:#8b949e;font-size:0.85rem;">
-                                            <i class="fas fa-terminal me-1" style="color:#388bfd;"></i>AI Activity Log
-                                        </h6>
-                                        <button class="btn btn-sm" style="font-size:0.72rem;color:#8b949e;border:1px solid #30363d;" onclick="clearAiActivityLog()">Clear</button>
-                                    </div>
-                                    <div class="ai-activity-log" id="aiActivityLog">
-                                        <div style="color:#484f58;font-style:italic;">No activity yet. Analyze an issue to see AI decisions here.</div>
-                                    </div>
-                                </div>
-
-                                <!-- Example Issues -->
-                                <div class="mt-4">
-                                    <h6 class="text-muted mb-3">Quick Examples (Click to Use)</h6>
-                                    <div class="row g-2">
-                                        <div class="col-md-4">
-                                            <button class="btn btn-outline-primary btn-sm w-100 example-btn" 
-                                                    data-example="My screen keeps flickering">
-                                                Screen Flickering
-                                            </button>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <button class="btn btn-outline-primary btn-sm w-100 example-btn" 
-                                                    data-example="WiFi not connecting">
-                                                WiFi Issues
-                                            </button>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <button class="btn btn-outline-primary btn-sm w-100 example-btn" 
-                                                    data-example="Computer running very slow">
-                                                Slow Performance
-                                            </button>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <button class="btn btn-outline-primary btn-sm w-100 example-btn" 
-                                                    data-example="Blue screen crash BSOD">
-                                                Blue Screen (BSOD)
-                                            </button>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <button class="btn btn-outline-primary btn-sm w-100 example-btn" 
-                                                    data-example="Computer won't boot startup issue">
-                                                Boot Issues
-                                            </button>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <button class="btn btn-outline-primary btn-sm w-100 example-btn" 
-                                                    data-example="Clear cache">
-                                                Clear Cache
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- System Status Panel -->
-                            <div class="tab-pane fade" id="system-panel" role="tabpanel">
-                                <h5 class="mb-3">
-                                    <i class="fas fa-desktop me-2"></i>
-                                    System Status
-                                </h5>
-                                <div class="row g-3">
-                                    <div class="col-md-4">
-                                        <div class="card h-100">
-                                            <div class="card-body">
-                                                <h6 class="card-title">RAM Usage</h6>
-                                                <div id="sys-ram">--</div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-md-4">
-                                        <div class="card h-100">
-                                            <div class="card-body">
-                                                <h6 class="card-title">Disk Usage</h6>
-                                                <div id="sys-disk">--</div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-md-4">
-                                        <div class="card h-100">
-                                            <div class="card-body">
-                                                <h6 class="card-title">Battery</h6>
-                                                <div id="sys-battery">--</div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-md-6">
-                                        <div class="card h-100">
-                                            <div class="card-body">
-                                                <h6 class="card-title">Network</h6>
-                                                <div id="sys-network">--</div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-md-6">
-                                        <div class="card h-100">
-                                            <div class="card-body">
-                                                <h6 class="card-title">Wi-Fi</h6>
-                                                <div id="sys-wifi">--</div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-12">
-                                        <div class="card h-100">
-                                            <div class="card-body">
-                                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                                    <h6 class="card-title mb-0">Top Processes</h6>
-                                                    <button id="refreshSystemBtn" class="btn btn-outline-primary btn-sm">
-                                                        <i class="fas fa-sync me-1"></i>Refresh
-                                                    </button>
-                                                </div>
-                                                <div id="sys-processes" class="table-responsive small">
-                                                    <div class="text-muted">Loading...</div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            <!-- Tab Bar -->
+            <div class="panel-tabs" role="tablist">
+                <button class="panel-tab active" role="tab" aria-selected="true"
+                        aria-controls="analyze-panel" id="analyze-tab"
+                        onclick="switchTab('analyze')">
+                    <i class="fas fa-radar"></i>
+                    Issue Analysis
+                </button>
+                <button class="panel-tab" role="tab" aria-selected="false"
+                        aria-controls="system-panel" id="system-tab"
+                        onclick="switchTab('system')">
+                    <i class="fas fa-microchip"></i>
+                    System Status
+                </button>
             </div>
 
-            <!-- Sidebar -->
-            <div class="col-lg-4">
-                <!-- System Monitor -->
-                <div class="main-card mb-3">
-                    <div class="p-3">
-                        <h6 class="mb-3">
-                            <i class="fas fa-chart-line me-2"></i>
-                            System Monitor
-                        </h6>
-                        <div class="performance-metrics">
-                            <div class="metric-card" data-icon="&#xf201;">
-                                <div class="metric-value" id="analysisCount">0</div>
-                                <div class="metric-label">Analyses</div>
-                            </div>
-                            <div class="metric-card" data-icon="&#xf00c;">
-                                <div class="metric-value" id="successRate">--</div>
-                                <div class="metric-label">Success Rate</div>
-                            </div>
-                            <div class="metric-card" data-icon="&#xf544;">
-                                <div class="metric-value" style="color: var(--claude-color);" id="aiMode">Loading...</div>
-                                <div class="metric-label">AI Mode</div>
-                            </div>
-                        </div>
-                        <button id="refreshStatsBtn" class="btn btn-outline-primary btn-sm w-100 mt-2">
-                            <i class="fas fa-sync me-1"></i>
-                            Refresh Stats
-                        </button>
-                    </div>
-                </div>
+            <!-- Tab Content -->
+            <div class="panel-body">
 
-                <!-- Activity Logs -->
-                <div class="main-card">
-                    <div class="p-3">
-                        <h6 class="mb-3">
-                            <i class="fas fa-list-alt me-2"></i>
-                            Activity Log
-                        </h6>
-                        
-                        <div class="mb-2">
-                            <select id="logCategory" class="form-select form-select-sm">
-                                <option value="">All Activities</option>
-                                <option value="ANALYSIS">Analysis</option>
-                                <option value="EXECUTION">Execution</option>
-                                <option value="PLUGIN">Plugin</option>
-                                <option value="SYSTEM">System</option>
-                                <option value="ERROR">Errors</option>
-                            </select>
+                <!-- ── ANALYSIS TAB ── -->
+                <div class="tab-pane active" id="analyze-panel" role="tabpanel" aria-labelledby="analyze-tab">
+
+                    <!-- Input Section -->
+                    <div class="mb-md">
+                        <div class="section-label">
+                            <i class="fas fa-crosshairs" style="font-size:0.7rem;"></i>
+                            Diagnostic Input
                         </div>
-                        
-                        <div class="logs-section" id="logsContainer">
-                            <div class="log-entry">
-                                <span class="log-timestamp">[System Start]</span>
-                                <span class="log-message">FIXMATE interface initialized</span>
-                                <span class="log-message">FixMate AI interface initialized</span>
+
+                        <div class="input-frame mb-sm" data-label="ISSUE DESCRIPTION">
+                            <textarea
+                                id="errorInput"
+                                class="diag-input"
+                                placeholder="Describe your system issue in detail...
+
+Examples:
+  — My screen keeps flickering and going black
+  — WiFi won't connect to any network
+  — Computer running very slow and freezing
+  — Getting BSOD errors
+  — Audio / sound not working"
+                                aria-label="Issue description"
+                            ></textarea>
+                        </div>
+
+                        <!-- Safety Toggle -->
+                        <div class="safety-row mb-sm">
+                            <input type="checkbox" id="safetyToggle" aria-label="Claude Safety Verification">
+                            <div id="toggleTrack" class="toggle-track" role="switch" aria-checked="false"
+                                 tabindex="0" onclick="toggleSafety()"
+                                 onkeydown="if(event.key==='Enter'||event.key===' '){toggleSafety(); event.preventDefault();}">
+                                <div class="toggle-thumb"></div>
+                            </div>
+                            <div>
+                                <div class="safety-label">
+                                    <i class="fas fa-shield-halved" style="color:var(--violet); margin-right:4px;"></i>
+                                    Claude Safety Verification
+                                </div>
+                                <div class="safety-desc">When ON, Claude verifies fixes before display</div>
                             </div>
                         </div>
-                        
-                        <div class="mt-2 d-flex gap-1">
-                            <button id="refreshLogsBtn" class="btn btn-outline-light btn-sm flex-fill">
-                                <i class="fas fa-sync me-1"></i>
-                                Refresh
+
+                        <!-- Divider -->
+                        <div class="divider-or mb-sm">OR</div>
+
+                        <!-- Upload Zone -->
+                        <div class="upload-zone mb-sm" role="button" tabindex="0" aria-label="Upload screenshot">
+                            <input type="file" id="screenshotInput" accept="image/*" aria-label="Screenshot upload">
+                            <div class="upload-icon">
+                                <i class="fas fa-image"></i>
+                            </div>
+                            <div class="upload-text">UPLOAD SCREENSHOT — Gemini Vision will extract error text</div>
+                        </div>
+
+                        <!-- Actions -->
+                        <div class="d-flex gap-sm" style="flex-wrap:wrap;">
+                            <button id="analyzeBtn" class="btn-primary-diag" onclick="analyzeIssue()">
+                                <i class="fas fa-search"></i>
+                                <span class="btn-label-text">Analyze Issue</span>
                             </button>
-                            <button id="clearLogsBtn" class="btn btn-outline-warning btn-sm">
-                                <i class="fas fa-trash me-1"></i>
+                            <button class="btn-ghost" onclick="clearInput()">
+                                <i class="fas fa-eraser"></i>
                                 Clear
                             </button>
                         </div>
                     </div>
-                </div>
-            </div>
-        </div>
-    </div>
 
-    <!-- Confirmation Modal -->
-    <div class="modal fade" id="confirmModal" tabindex="-1">
-        <div class="modal-dialog modal-lg">
-            <div class="modal-content">
-                <div class="modal-header bg-warning text-dark">
-                    <h5 class="modal-title">
-                        <i class="fas fa-magic me-2"></i>
-                        Execute Solution
-                    </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <div class="alert alert-info">
-                        <i class="fas fa-info-circle me-2"></i>
-                        <strong>Solution Ready:</strong> Our AI has prepared a solution to help fix your issue.
+                    <!-- Results Section -->
+                    <div id="resultsSection" style="display:none;">
+                        <div class="section-label">
+                            <i class="fas fa-list-check" style="font-size:0.7rem;"></i>
+                            Recommended Fixes
+                        </div>
+                        <div id="resultsContainer"></div>
                     </div>
-                    
-                    <h6 class="mt-3">What this will do:</h6>
-                    <p id="command-description" class="text-muted"></p>
-                    
-                    <div class="alert alert-warning">
-                        <i class="fas fa-exclamation-triangle me-2"></i>
-                        <strong>Warning:</strong> This will execute system commands. Make sure to read the Description before Executing.
+
+                    <!-- Quick Examples -->
+                    <div class="mt-md">
+                        <div class="section-label">
+                            <i class="fas fa-bolt" style="font-size:0.7rem;"></i>
+                            Quick Examples
+                        </div>
+                        <div class="quick-examples">
+                            <button class="example-chip" data-example="My screen keeps flickering">Screen Flickering</button>
+                            <button class="example-chip" data-example="WiFi not connecting">WiFi Issues</button>
+                            <button class="example-chip" data-example="Computer running very slow">Slow Performance</button>
+                            <button class="example-chip" data-example="Blue screen crash BSOD">BSOD</button>
+                            <button class="example-chip" data-example="Computer won't boot startup issue">Boot Issues</button>
+                            <button class="example-chip" data-example="Clear cache">Clear Cache</button>
+                        </div>
                     </div>
-                    
-                    <div class="form-check">
-                        <input class="form-check-input" type="checkbox" id="understand-checkbox">
-                        <label class="form-check-label" for="understand-checkbox">
-                            I understand and want to execute this solution
-                        </label>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
-                        <i class="fas fa-times me-2"></i>Cancel
-                    </button>
-                    <button type="button" id="execute-confirm" class="btn btn-success" disabled>
-                        <i class="fas fa-magic me-2"></i>Execute Solution
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
 
-    <!-- Bootstrap JS -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    
-    <script>
-        let currentSolutions = [];
-        let currentSelectedSolution = null;
-        let activityLog = [];
-        let analysisCount = 0;
-        let successCount = 0;
-        let availablePlugins = [];
-
-        // Initialize application
-        document.addEventListener('DOMContentLoaded', function() {
-            setupEventListeners();
-            checkSystemHealth();
-            loadStats();
-            loadSystemInfo();
-            addLogEntry('SYSTEM', 'Interface loaded successfully', 'INFO');
-        });
-
-        function syncExecuteConfirmState() {
-            const checkbox = document.getElementById('understand-checkbox');
-            const executeBtn = document.getElementById('execute-confirm');
-            if (!checkbox || !executeBtn) return;
-            executeBtn.disabled = !checkbox.checked;
-        }
-
-        function setupEventListeners() {
-            // Main buttons
-            document.getElementById('analyzeBtn').addEventListener('click', analyzeIssue);
-            document.getElementById('clearBtn').addEventListener('click', clearInput);
-            
-            // Example buttons
-            document.querySelectorAll('.example-btn').forEach(btn => {
-                btn.addEventListener('click', function() {
-                    document.getElementById('errorInput').value = this.dataset.example;
-                    addLogEntry('SYSTEM', `Example loaded: ${this.dataset.example}`, 'INFO');
-                });
-            });
-            
-            // Sidebar buttons
-            document.getElementById('refreshLogsBtn').addEventListener('click', refreshLogs);
-            document.getElementById('clearLogsBtn').addEventListener('click', clearLogs);
-            document.getElementById('logCategory').addEventListener('change', refreshLogs);
-            document.getElementById('refreshStatsBtn').addEventListener('click', loadStats);
-            const rs = document.getElementById('refreshSystemBtn');
-            if (rs) rs.addEventListener('click', loadSystemInfo);
-            
-            // Modal controls
-            const understandCheckbox = document.getElementById('understand-checkbox');
-            if (understandCheckbox) {
-                ['change', 'input', 'click'].forEach(evt => {
-                    understandCheckbox.addEventListener(evt, syncExecuteConfirmState);
-                });
-            }
-            
-            document.getElementById('execute-confirm').addEventListener('click', executeSelectedSolution);
-            const confirmModal = document.getElementById('confirmModal');
-            if (confirmModal) {
-                confirmModal.addEventListener('shown.bs.modal', syncExecuteConfirmState);
-            }
-            
-            // Enter key shortcut
-            document.getElementById('errorInput').addEventListener('keydown', function(e) {
-                if (e.ctrlKey && e.key === 'Enter') {
-                    analyzeIssue();
-                }
-            });
-
-            // Tab switching
-            document.getElementById('system-tab').addEventListener('shown.bs.tab', loadSystemInfo);
-        }
-
-        async function loadPluginInfo() {
-            try {
-                const response = await fetch('/plugins');
-                const data = await response.json();
-                
-                if (data.success) {
-                    displayPluginsBasedOnStatus(data);
-                    
-                    // Update status indicator
-                    const statusText = data.active_plugin || 
-                                     (data.status === 'loading' ? 'Loading...' : 
-                                      data.status === 'error' ? 'Error' : 'Fallback');
-                    
-                    document.getElementById('pluginStatus').innerHTML = 
-                        `<i class="fas fa-puzzle-piece me-1"></i>Plugin: ${statusText}`;
-                        
-                    addLogEntry('PLUGIN', `Plugin status: ${data.status}${data.message ? ' - ' + data.message : ''}`, 'INFO');
-                } else {
-                    displayPluginError(data.error);
-                }
-            } catch (error) {
-                displayPluginError('Failed to load plugin information: ' + error.message);
-                addLogEntry('ERROR', `Plugin loading failed: ${error.message}`, 'ERROR');
-            }
-        }
-
-        function displayPluginsBasedOnStatus(data) {
-            const container = document.getElementById('pluginsList');
-            const components = data.ai_components || {};
-            const rows = Object.entries(components).map(([name, value]) => `
-                <div class="plugin-card plugin-active">
-                    <div class="d-flex justify-content-between align-items-start mb-1">
-                        <h6 class="mb-0 text-capitalize">${name.replace(/_/g, ' ')}</h6>
-                        <span class="badge bg-success">Active</span>
-                    </div>
-                    <small class="text-muted">${value}</small>
-                </div>
-            `).join('');
-            container.innerHTML = `
-                <div class="alert alert-info">
-                    <i class="fas fa-circle-info me-2"></i>
-                    ${data.message || 'AI components loaded.'}
-                </div>
-                ${rows || '<div class="text-muted">No component data available.</div>'}
-                <div class="alert alert-secondary mt-3 mb-0">
-                    <i class="fas fa-lock me-2"></i>
-                    Component switching is disabled in this build to keep behavior deterministic.
-                </div>
-            `;
-        }
-
-        function displayPluginError(error) {
-            const container = document.getElementById('pluginsList');
-            container.innerHTML = `
-                <div class="alert alert-danger">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    ${escapeHtml(error)}
-                </div>
-            `;
-        }
-
-        async function switchPlugin(pluginName) {
-            showNotification('Plugin switching is disabled in this build.', 'info');
-            addLogEntry('PLUGIN', `Switch ignored (${pluginName})`, 'WARNING');
-        }
-
-        async function autoSelectPlugin() {
-            await loadPluginInfo();
-            showNotification('Component status refreshed.', 'success');
-        }
-
-        // System info (replaces benchmark)
-        async function loadSystemInfo() {
-            showLoading('Fetching system info...');
-            try {
-                const response = await fetch('/system-info');
-                const data = await response.json();
-                if (!data.success) throw new Error(data.error || 'Failed');
-                renderSystemInfo(data.data || {});
-            } catch (error) {
-                renderSystemInfo(null, error.message);
-                addLogEntry('ERROR', `System info failed: ${error.message}`, 'ERROR');
-            } finally {
-                hideLoading();
-            }
-        }
-
-        function renderSystemInfo(info, errorMsg) {
-            const setText = (id, text) => {
-                const el = document.getElementById(id);
-                if (el) el.textContent = text;
-            };
-            if (!info) {
-                setText('sys-ram', `Error: ${errorMsg || 'N/A'}`);
-                setText('sys-disk', '--');
-                setText('sys-battery', '--');
-                setText('sys-network', '--');
-                setText('sys-wifi', '--');
-                const proc = document.getElementById('sys-processes');
-                if (proc) proc.innerHTML = '<div class="text-danger">Failed to load system info.</div>';
-                return;
-            }
-            if (info.ram) {
-                setText('sys-ram', `${info.ram.percent}% used (${info.ram.used_gb}/${info.ram.total_gb} GB)`);
-            } else {
-                setText('sys-ram', 'N/A');
-            }
-            if (info.disk) {
-                setText('sys-disk', `${info.disk.percent}% used (${info.disk.used_gb}/${info.disk.total_gb} GB)`);
-            } else {
-                setText('sys-disk', 'N/A');
-            }
-            if (info.battery) {
-                setText('sys-battery', `${info.battery.percent}% ${info.battery.plugged ? '(plugged)' : ''}`);
-            } else {
-                setText('sys-battery', 'N/A');
-            }
-            if (info.network && info.network.length) {
-                const entries = info.network.map(n => `${n.interface} (${n.speed}Mbps) ${n.ips && n.ips.length ? n.ips.join(', ') : ''}`).join(' | ');
-                setText('sys-network', entries);
-            } else {
-                setText('sys-network', 'No active interfaces');
-            }
-            if (info.wifi && info.wifi.ssid) {
-                setText('sys-wifi', `SSID: ${info.wifi.ssid}`);
-            } else {
-                setText('sys-wifi', 'No Wi-Fi info');
-            }
-            const proc = document.getElementById('sys-processes');
-            if (proc) {
-                if (info.processes && info.processes.length) {
-                    const rows = info.processes.map(p => `
-                        <tr>
-                            <td>${escapeHtml(String(p.pid ?? ''))}</td>
-                            <td>${escapeHtml(String(p.name || 'N/A'))}</td>
-                            <td>${escapeHtml(String(p.cpu_percent ?? 0))}%</td>
-                            <td>${escapeHtml(String(p.memory_percent ? p.memory_percent.toFixed(1) : 0))}%</td>
-                        </tr>
-                    `).join('');
-                    proc.innerHTML = `
-                        <table class="table table-sm mb-0">
-                            <thead><tr><th>PID</th><th>Name</th><th>CPU%</th><th>RAM%</th></tr></thead>
-                            <tbody>${rows}</tbody>
-                        </table>
-                    `;
-                } else {
-                    proc.innerHTML = '<div class="text-muted">No process data.</div>';
-                }
-            }
-        }
-        function addLogEntry(category, message, level = 'INFO') {
-            const timestamp = new Date().toLocaleTimeString();
-            const logEntry = {
-                timestamp,
-                category,
-                message,
-                level
-            };
-            
-            activityLog.unshift(logEntry);
-            
-            if (activityLog.length > 100) {
-                activityLog = activityLog.slice(0, 100);
-            }
-            
-            refreshLogs();
-        }
-
-        function formatExecutionMessage(data) {
-            const command = data.command || 'N/A';
-            if (data.success) {
-                const output = data.output ? data.output : 'Successfully executed (no output)';
-                return `Applying command: ${command} | Output: ${output}`;
-            }
-            const errorText = data.error || 'Unknown error';
-            return `Applying command: ${command} | Error: ${errorText}`;
-        }
-
-        function showLoading(message = 'Processing...') {
-            document.getElementById('loadingMessage').textContent = message;
-            document.getElementById('loadingOverlay').style.display = 'flex';
-        }
-
-        function hideLoading() {
-            document.getElementById('loadingOverlay').style.display = 'none';
-        }
-
-        function showNotification(message, type = 'success') {
-            const toast = document.createElement('div');
-            toast.className = `alert alert-${type} position-fixed`;
-            toast.style.cssText = 'top: 20px; right: 20px; z-index: 10000; min-width: 300px; animation: slideIn 0.3s ease-out;';
-            // Build DOM nodes instead of innerHTML to prevent XSS
-            const _wrapper = document.createElement('div');
-            _wrapper.className = 'd-flex justify-content-between align-items-center';
-            const _msgSpan = document.createElement('span');
-            _msgSpan.textContent = message;
-            const _closeBtn = document.createElement('button');
-            _closeBtn.type = 'button';
-            _closeBtn.className = 'btn-close';
-            _closeBtn.addEventListener('click', () => toast.remove());
-            _wrapper.appendChild(_msgSpan);
-            _wrapper.appendChild(_closeBtn);
-            toast.appendChild(_wrapper);
-            document.body.appendChild(toast);
-            
-            setTimeout(() => {
-                if (toast.parentNode) {
-                    toast.remove();
-                }
-            }, 5000);
-        }
-
-        async function analyzeIssue() {
-            const errorText = document.getElementById('errorInput').value.trim();
-            const screenshotFile = document.getElementById('screenshotInput').files[0];
-            const safetyOn = document.getElementById('safetyToggle').checked;
-
-            if (!errorText && !screenshotFile) {
-                showNotification('Please describe your issue or upload a screenshot first.', 'warning');
-                addLogEntry('ERROR', 'Analysis attempted with empty input and no screenshot', 'WARNING');
-                return;
-            }
-
-            const mode = screenshotFile ? 'screenshot' : 'text';
-            showLoading(screenshotFile ? 'Reading screenshot and analyzing...' : 'AI is analyzing your issue...');
-            document.getElementById('analyzeBtn').classList.add('is-loading');
-            addLogEntry('ANALYSIS', `Starting ${mode} analysis (safety=${safetyOn ? 'on' : 'off'})`, 'INFO');
-            analysisCount++;
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 30000);
-            
-            try {
-                let response;
-                if (screenshotFile) {
-                    const formData = new FormData();
-                    formData.append('image', screenshotFile);
-                    formData.append('safety_toggle', safetyOn ? 'true' : 'false');
-                    response = await fetch('/analyze-image', {
-                        method: 'POST',
-                        body: formData,
-                        signal: controller.signal
-                    });
-                } else {
-                    response = await fetch('/analyze', {
-                        method: 'POST',
-                        headers: { 
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({ error: errorText, safety_toggle: safetyOn }),
-                        signal: controller.signal
-                    });
-                }
-
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-                }
-
-                const data = await response.json();
-
-                if (data.success) {
-                    currentSolutions = data.solutions || [];
-                    displaySolutions(data);
-                    if (data.extracted_text) {
-                        showNotification(`Screenshot read: "${data.extracted_text}"`, 'info');
-                    }
-                    if (data.claude_used && safetyOn) {
-                        showNotification('Fixes verified by Claude AI', 'success');
-                    } else {
-                        showNotification('Solution(s) found successfully!', 'success');
-                    }
-                    if (data.fallback_used) {
-                        showNotification('No database match. Claude generated fallback fixes.', 'info');
-                    }
-                    addLogEntry('ANALYSIS', `${data.solutions.length} solution(s) found`, 'INFO');
-                    // Push to AI Activity Log
-                    pushAiActivityLog({
-                        query: errorText || '[screenshot]',
-                        extracted_text: data.extracted_text || null,
-                        match_source: data.match_source,
-                        problem: data.problem,
-                        safety_toggle: safetyOn,
-                        claude_used: data.claude_used,
-                        fallback_used: data.fallback_used,
-                        solutions_count: data.solutions.length
-                    });
-                    successCount++;
-                } else {
-                    displayError(data.error || 'No matching solution found');
-                    showNotification(data.error || 'No solution found', 'danger');
-                    addLogEntry('ANALYSIS', `No solution found: ${data.error}`, 'ERROR');
-                }
-            } catch (error) {
-                console.error('Analysis error:', error);
-                if (error.name === 'AbortError') {
-                    displayError('Analysis timed out. Please try again.');
-                    showNotification('Analysis timed out. Please try again.', 'danger');
-                    addLogEntry('ERROR', 'Analysis timed out', 'ERROR');
-                } else {
-                    displayError('Analysis failed: Solution not found');
-                    showNotification('Analysis failed: Solution not found', 'danger');
-                    addLogEntry('ERROR', `Analysis failed: ${error.message}`, 'ERROR');
-                }
-            } finally {
-                clearTimeout(timeoutId);
-                hideLoading();
-                document.getElementById('analyzeBtn').classList.remove('is-loading');
-                updateStats();
-            }
-        }
-
-        function escapeHtml(value) {
-            const div = document.createElement('div');
-            div.appendChild(document.createTextNode(String(value ?? '')));
-            return div.innerHTML;
-        }
-
-        function escapeForSingleQuote(value) {
-            return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        }
-
-        function displaySolutions(data) {
-            const container = document.getElementById('resultsContainer');
-            const solutions = data.solutions || [];
-
-            const solutionsHtml = solutions.map((solution, index) => {
-                const successRate = Number(solution.success_rate || 0);
-                const badgeClass = successRate >= 80 ? 'bg-success' : (successRate >= 50 ? 'bg-warning text-dark' : 'bg-secondary');
-                const cmdSafe = escapeForSingleQuote(solution.command || '');
-                const descSafe = escapeForSingleQuote(solution.description || '');
-
-                // Source badge
-                const src = (solution.source || 'database').toLowerCase();
-                let sourceBadge = '';
-                if (src === 'claude') {
-                    sourceBadge = `<span class="badge ms-1" style="background:#7c3aed;font-size:0.7rem;">✦ AI Suggested</span>`;
-                } else if (src === 'gemini') {
-                    sourceBadge = `<span class="badge ms-1" style="background:#0891b2;font-size:0.7rem;">⚡ AI Enhanced</span>`;
-                } else {
-                    sourceBadge = `<span class="badge bg-secondary ms-1" style="font-size:0.7rem;">KB</span>`;
-                }
-                // Claude verified indicator
-                const claudeVerified = solution.claude_note ? `<span class="badge ms-1" style="background:#059669;font-size:0.7rem;">✓ Claude Verified</span>` : '';
-
-                const srcClass = src === 'claude' ? 'source-claude' : src === 'gemini' ? 'source-gemini' : 'source-database';
-
-                return `
-                    <div class="solution-item ${srcClass}" style="animation: fadeInUp 0.3s ease both; animation-delay: ${index * 80}ms;">
-                        <div class="d-flex justify-content-between align-items-start mb-2">
-                            <h6 class="mb-0 d-flex align-items-center flex-wrap gap-1">
-                                Solution ${index + 1}
-                                ${sourceBadge}
-                                ${claudeVerified}
-                            </h6>
-                            <div class="d-flex gap-2 align-items-center">
-                                <span class="badge ${badgeClass}">${successRate}% success</span>
-                                <button class="btn btn-success btn-sm" onclick="showConfirmModal(${index})">
-                                    <i class="fas fa-play me-1"></i>Execute
-                                </button>
+                    <!-- AI Activity Log -->
+                    <div class="activity-log-panel mt-md">
+                        <div class="log-panel-header" onclick="toggleLogPanel()" aria-expanded="true" id="logPanelToggle">
+                            <div class="log-panel-title">
+                                <span class="pulse-dot"></span>
+                                AI Activity Feed
+                            </div>
+                            <i class="fas fa-chevron-down" id="logChevron" style="font-size:0.65rem; color:var(--text-dim); transition:transform 0.2s;"></i>
+                        </div>
+                        <div id="aiLogContainer">
+                            <div class="ai-terminal" id="aiActivityLog">
+                                <div style="color:var(--text-dim); font-style:italic;">// No activity yet — analyze an issue to see AI decisions here</div>
                             </div>
                         </div>
-                        <p class="text-muted mb-1"><strong>Description:</strong> ${escapeHtml(solution.description || 'No description')}</p>
-                        <code class="small text-muted d-block mb-2">${escapeHtml(solution.command || '')}</code>
-                        ${solution.claude_note ? `<div class="small mb-2" style="color:#a78bfa;"><i class="fas fa-robot me-1"></i>${escapeHtml(solution.claude_note)}</div>` : ''}
-                        <div class="d-flex gap-2">
-                            <button class="btn btn-outline-success btn-sm" onclick="sendFeedback('${cmdSafe}', '${descSafe}', 'fixed')">
-                                <i class="fas fa-check me-1"></i>Fixed it
-                            </button>
-                            <button class="btn btn-outline-danger btn-sm" onclick="sendFeedback('${cmdSafe}', '${descSafe}', 'not_fixed')">
-                                <i class="fas fa-xmark me-1"></i>Didn't work
-                            </button>
+                    </div>
+                </div>
+
+                <!-- ── SYSTEM STATUS TAB ── -->
+                <div class="tab-pane" id="system-panel" role="tabpanel" aria-labelledby="system-tab">
+                    <div class="d-flex justify-between align-center mb-md">
+                        <div class="section-label" style="flex:1; margin-bottom:0;">
+                            <i class="fas fa-microchip" style="font-size:0.7rem;"></i>
+                            Live System Metrics
                         </div>
-                    </div>
-                `;
-            }).join('');
-
-            container.innerHTML = `
-                <div class="solution-card">
-                    <div class="d-flex justify-content-between align-items-start mb-3">
-                        <h6 class="text-success mb-0">
-                            <i class="fas fa-lightbulb me-2"></i>
-                            ${solutions.length} Solution(s) Found!
-                        </h6>
-                    </div>
-                    <div class="solution-selector">
-                        ${solutionsHtml}
-                    </div>
-
-                    <div class="d-flex gap-2 mt-3">
-                        ${solutions.length > 1 ? `
-                            <button class="btn btn-primary btn-enhanced" onclick="executeAllSolutions()">
-                                <i class="fas fa-magic me-2"></i>
-                                Execute All Solutions
-                            </button>
-                        ` : ''}
-                        <button class="btn btn-outline-secondary btn-enhanced" onclick="clearResults()">
-                            <i class="fas fa-times me-2"></i>
-                            Dismiss
+                        <button class="btn-ghost" id="refreshSystemBtn" style="padding:0.35rem 0.75rem; font-size:0.72rem;">
+                            <i class="fas fa-rotate"></i> Refresh
                         </button>
                     </div>
-                </div>
-            `;
 
-            document.getElementById('resultsSection').style.display = 'block';
+                    <div class="sys-grid">
+                        <div class="sys-card">
+                            <div class="sys-card-icon"><i class="fas fa-memory"></i></div>
+                            <div class="sys-card-label">RAM Usage</div>
+                            <div class="sys-card-value" id="sys-ram">—</div>
+                        </div>
+                        <div class="sys-card">
+                            <div class="sys-card-icon"><i class="fas fa-hard-drive"></i></div>
+                            <div class="sys-card-label">Disk Usage</div>
+                            <div class="sys-card-value" id="sys-disk">—</div>
+                        </div>
+                        <div class="sys-card">
+                            <div class="sys-card-icon"><i class="fas fa-battery-three-quarters"></i></div>
+                            <div class="sys-card-label">Battery</div>
+                            <div class="sys-card-value" id="sys-battery">—</div>
+                        </div>
+                        <div class="sys-card" style="grid-column: span 2;" id="sys-network-card">
+                            <div class="sys-card-icon"><i class="fas fa-network-wired"></i></div>
+                            <div class="sys-card-label">Network</div>
+                            <div class="sys-card-value" id="sys-network">—</div>
+                        </div>
+                        <div class="sys-card">
+                            <div class="sys-card-icon"><i class="fas fa-wifi"></i></div>
+                            <div class="sys-card-label">Wi-Fi SSID</div>
+                            <div class="sys-card-value" id="sys-wifi">—</div>
+                        </div>
+                    </div>
+
+                    <div class="sys-card-full">
+                        <div class="section-label mb-sm">
+                            <i class="fas fa-list" style="font-size:0.7rem;"></i>
+                            Top Processes
+                        </div>
+                        <div id="sys-processes">
+                            <div style="font-family:var(--mono); font-size:0.72rem; color:var(--text-dim);">Loading...</div>
+                        </div>
+                    </div>
+                </div>
+
+            </div><!-- /panel-body -->
+        </main>
+
+        <!-- ═══════ SIDEBAR ═══════ -->
+        <aside class="sidebar" aria-label="System Monitor">
+
+            <!-- Metrics Section -->
+            <div class="sidebar-section">
+                <div class="sidebar-title">
+                    <i class="fas fa-chart-line" style="font-size:0.6rem;"></i>
+                    Session Metrics
+                </div>
+                <div class="metrics-grid">
+                    <div class="metric-tile">
+                        <div class="metric-val" id="analysisCount">0</div>
+                        <div class="metric-key">Analyses</div>
+                    </div>
+                    <div class="metric-tile jade">
+                        <div class="metric-val" id="successRate">—</div>
+                        <div class="metric-key">Success</div>
+                    </div>
+                    <div class="metric-tile violet span2">
+                        <div class="metric-val" id="aiMode">Loading...</div>
+                        <div class="metric-key">AI Mode</div>
+                    </div>
+                </div>
+                <button class="sidebar-btn w-100" id="refreshStatsBtn">
+                    <i class="fas fa-rotate"></i> Refresh Stats
+                </button>
+            </div>
+
+            <!-- Activity Log Section -->
+            <div class="sidebar-section" style="flex:1; overflow:hidden; display:flex; flex-direction:column;">
+                <div class="sidebar-title">
+                    <i class="fas fa-terminal" style="font-size:0.6rem;"></i>
+                    Activity Log
+                </div>
+
+                <!-- Filter chips -->
+                <div class="sidebar-log-filter mb-xs">
+                    <button class="filter-chip active" data-cat="" onclick="setLogFilter(this, '')">All</button>
+                    <button class="filter-chip" data-cat="ANALYSIS" onclick="setLogFilter(this, 'ANALYSIS')">Analysis</button>
+                    <button class="filter-chip" data-cat="EXECUTION" onclick="setLogFilter(this, 'EXECUTION')">Exec</button>
+                    <button class="filter-chip" data-cat="SYSTEM" onclick="setLogFilter(this, 'SYSTEM')">System</button>
+                    <button class="filter-chip" data-cat="ERROR" onclick="setLogFilter(this, 'ERROR')">Errors</button>
+                </div>
+
+                <div class="sidebar-log-scroll flex-1" id="logsContainer">
+                    <div class="sidebar-log-entry">
+                        <span class="slog-ts">[init]</span>
+                        <span class="slog-level-INFO">[INFO]</span>
+                        <span class="slog-msg">FIXMATE interface initialized</span>
+                    </div>
+                </div>
+
+                <div class="d-flex gap-xs mt-xs">
+                    <button class="sidebar-btn flex-1" id="refreshLogsBtn">
+                        <i class="fas fa-rotate"></i> Refresh
+                    </button>
+                    <button class="sidebar-btn danger" id="clearLogsBtn">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
+            </div>
+
+        </aside>
+    </div><!-- /workspace -->
+</div><!-- /app-shell -->
+
+<!-- Bootstrap JS (for any remaining utilities) -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+    /* ══════════════════════════════════════
+       FIXMATE — War Room UI — Application JS
+    ══════════════════════════════════════ */
+
+    let currentSolutions     = [];
+    let currentSelectedSolution = null;
+    let activityLog          = [];
+    let analysisCount        = 0;
+    let _aiActivityLog       = [];
+    let activeLogFilter      = '';
+    let logPanelOpen         = true;
+
+    // ── Init ──────────────────────────────
+    document.addEventListener('DOMContentLoaded', () => {
+        setupEventListeners();
+        checkSystemHealth();
+        loadStats();
+        loadSystemInfo();
+        addLogEntry('SYSTEM', 'Interface loaded successfully', 'INFO');
+    });
+
+    // ── Tab switching ──────────────────────
+    function switchTab(tab) {
+        document.querySelectorAll('.panel-tab').forEach(b => {
+            b.classList.toggle('active', b.id === tab + '-tab');
+            b.setAttribute('aria-selected', b.id === tab + '-tab');
+        });
+        document.querySelectorAll('.tab-pane').forEach(p => {
+            p.classList.toggle('active', p.id === tab + '-panel');
+        });
+        if (tab === 'system') loadSystemInfo();
+    }
+
+    // ── Safety toggle ──────────────────────
+    function toggleSafety() {
+        const cb = document.getElementById('safetyToggle');
+        const track = document.getElementById('toggleTrack');
+        cb.checked = !cb.checked;
+        track.classList.toggle('on', cb.checked);
+        track.setAttribute('aria-checked', cb.checked);
+    }
+
+    // ── Log panel collapse ─────────────────
+    function toggleLogPanel() {
+        logPanelOpen = !logPanelOpen;
+        const container = document.getElementById('aiLogContainer');
+        const chevron   = document.getElementById('logChevron');
+        container.style.display = logPanelOpen ? '' : 'none';
+        chevron.style.transform = logPanelOpen ? '' : 'rotate(-90deg)';
+    }
+
+    // ── Event listeners ────────────────────
+    function setupEventListeners() {
+        // Sidebar buttons
+        document.getElementById('refreshLogsBtn').addEventListener('click', renderActivityLog);
+        document.getElementById('clearLogsBtn').addEventListener('click', clearLogs);
+        document.getElementById('refreshStatsBtn').addEventListener('click', loadStats);
+        const rs = document.getElementById('refreshSystemBtn');
+        if (rs) rs.addEventListener('click', loadSystemInfo);
+
+        // Modal controls
+        document.getElementById('modalCloseBtn').addEventListener('click', closeModal);
+        document.getElementById('modalCancelBtn').addEventListener('click', closeModal);
+        document.getElementById('modalBackdrop').addEventListener('click', closeModal);
+
+        const cb = document.getElementById('understand-checkbox');
+        if (cb) {
+            ['change', 'input', 'click'].forEach(evt => {
+                cb.addEventListener(evt, () => {
+                    document.getElementById('execute-confirm').disabled = !cb.checked;
+                });
+            });
         }
 
-        async function sendFeedback(command, description, result) {
-            if (!command) {
-                showNotification('Cannot submit feedback: missing command', 'warning');
-                return;
-            }
-            try {
-                const response = await fetch('/feedback', {
+        document.getElementById('execute-confirm').addEventListener('click', executeSelectedSolution);
+
+        // Example chips
+        document.querySelectorAll('.example-chip').forEach(btn => {
+            btn.addEventListener('click', function() {
+                document.getElementById('errorInput').value = this.dataset.example;
+                addLogEntry('SYSTEM', `Example loaded: ${this.dataset.example}`, 'INFO');
+            });
+        });
+
+        // Ctrl+Enter shortcut
+        document.getElementById('errorInput').addEventListener('keydown', e => {
+            if (e.ctrlKey && e.key === 'Enter') analyzeIssue();
+        });
+    }
+
+    // ── Modal ──────────────────────────────
+    function openModal() {
+        document.getElementById('confirmModal').classList.add('show');
+        document.getElementById('modalBackdrop').classList.add('show');
+        document.body.style.overflow = 'hidden';
+    }
+
+    function closeModal() {
+        document.getElementById('confirmModal').classList.remove('show');
+        document.getElementById('modalBackdrop').classList.remove('show');
+        document.body.style.overflow = '';
+    }
+
+    // ── Analyze ────────────────────────────
+    async function analyzeIssue() {
+        const errorText     = document.getElementById('errorInput').value.trim();
+        const screenshotFile = document.getElementById('screenshotInput').files[0];
+        const safetyOn      = document.getElementById('safetyToggle').checked;
+
+        if (!errorText && !screenshotFile) {
+            showNotification('Please describe your issue or upload a screenshot first.', 'warning');
+            return;
+        }
+
+        const mode = screenshotFile ? 'screenshot' : 'text';
+        showLoading(screenshotFile ? 'READING SCREENSHOT...' : 'AI ANALYZING ISSUE...');
+        document.getElementById('analyzeBtn').classList.add('loading');
+        addLogEntry('ANALYSIS', `Starting ${mode} analysis (safety=${safetyOn ? 'ON' : 'OFF'})`, 'INFO');
+        analysisCount++;
+
+        const controller = new AbortController();
+        const timeoutId  = setTimeout(() => controller.abort(), 30000);
+
+        try {
+            let response;
+            if (screenshotFile) {
+                const fd = new FormData();
+                fd.append('image', screenshotFile);
+                fd.append('safety_toggle', safetyOn ? 'true' : 'false');
+                response = await fetch('/analyze-image', { method: 'POST', body: fd, signal: controller.signal });
+            } else {
+                response = await fetch('/analyze', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        solution_command: command,
-                        solution_description: description,
-                        result
-                    })
+                    body: JSON.stringify({ error: errorText, safety_toggle: safetyOn }),
+                    signal: controller.signal
                 });
-                const data = await response.json();
-                if (data.success) {
-                    showNotification(`Feedback saved. Success rate: ${data.new_success_rate}%`, 'success');
-                    addLogEntry('ANALYSIS', `Feedback submitted (${result}) for command: ${command}`, 'INFO');
-                } else {
-                    showNotification(data.error || 'Failed to save feedback', 'danger');
-                }
-            } catch (error) {
-                showNotification('Feedback request failed: ' + error.message, 'danger');
             }
-        }
 
-        function displayError(error) {
-            const container = document.getElementById('resultsContainer');
-            
-            container.innerHTML = `
-                <div class="alert alert-danger">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    ${escapeHtml(error)}
-                </div>
-            `;
+            if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
 
-            document.getElementById('resultsSection').style.display = 'block';
-        }
+            const data = await response.json();
 
-        function showConfirmModal(solutionIndex) {
-            if (!currentSolutions || solutionIndex >= currentSolutions.length) return;
+            if (data.success) {
+                currentSolutions = data.solutions || [];
+                displaySolutions(data);
+                if (data.extracted_text) showNotification(`Screenshot read: "${data.extracted_text}"`, 'info');
+                if (data.claude_used && safetyOn) {
+                    showNotification('Fixes verified by Claude AI', 'success');
+                } else {
+                    showNotification(`${currentSolutions.length} solution(s) found`, 'success');
+                }
+                if (data.fallback_used) showNotification('No database match — Claude generated custom fixes', 'info');
 
-            currentSelectedSolution = solutionIndex;
-            const solution = currentSolutions[solutionIndex];
-            document.getElementById('command-description').textContent = solution.description;
-            document.getElementById('understand-checkbox').checked = false;
-            syncExecuteConfirmState();
-
-            const modal = new bootstrap.Modal(document.getElementById('confirmModal'));
-            modal.show();
-        }
-
-        async function executeSelectedSolution() {
-            if (currentSelectedSolution === null) return;
-
-            const modal = bootstrap.Modal.getInstance(document.getElementById('confirmModal'));
-            modal.hide();
-
-            showLoading('Executing solution...');
-            addLogEntry('EXECUTION', `Executing solution ${currentSelectedSolution + 1}...`, 'INFO');
-
-            try {
-                const response = await fetch('/execute', {
-                    method: 'POST',
-                    headers: { 
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ solution_id: currentSelectedSolution })
+                addLogEntry('ANALYSIS', `${data.solutions.length} solution(s) found via ${data.match_source || 'semantic'}`, 'INFO');
+                pushAiActivityLog({
+                    query: errorText || '[screenshot]',
+                    extracted_text: data.extracted_text || null,
+                    match_source: data.match_source,
+                    problem: data.problem,
+                    safety_toggle: safetyOn,
+                    claude_used: data.claude_used,
+                    fallback_used: data.fallback_used,
+                    solutions_count: data.solutions.length
                 });
-
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-                }
-
-                const data = await response.json();
-                showExecutionResults([data]);
-
-                if (data.success) {
-                    showNotification('Solution executed successfully!', 'success');
-                    addLogEntry('EXECUTION', formatExecutionMessage(data), 'INFO');
-                } else {
-                    showNotification('Solution execution failed', 'danger');
-                    addLogEntry('EXECUTION', formatExecutionMessage(data), 'ERROR');
-                }
-            } catch (error) {
-                showNotification('Execution failed: ' + error.message, 'danger');
-                addLogEntry('ERROR', `Execution error: ${error.message}`, 'ERROR');
-            } finally {
-                hideLoading();
-                currentSelectedSolution = null;
+            } else {
+                displayError(data.error || 'No matching solution found');
+                showNotification(data.error || 'No solution found', 'danger');
+                addLogEntry('ANALYSIS', `No solution found: ${data.error}`, 'ERROR');
             }
-        }
-
-        async function executeAllSolutions() {
-            if (!currentSolutions || currentSolutions.length === 0) return;
-
-            showLoading('Executing all solutions...');
-            addLogEntry('EXECUTION', `Executing all ${currentSolutions.length} solutions...`, 'INFO');
-
-            try {
-                const response = await fetch('/execute-all', {
-                    method: 'POST',
-                    headers: { 
-                        'Content-Type': 'application/json'
-                    }
-                });
-
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-                }
-
-                const data = await response.json();
-                showExecutionResults(data.results || []);
-                if (data.results && Array.isArray(data.results)) {
-                    data.results.forEach((result) => {
-                        const level = result.success ? 'INFO' : 'ERROR';
-                        addLogEntry('EXECUTION', formatExecutionMessage(result), level);
-                    });
-                }
-
-                if (data.success) {
-                    showNotification(`All solutions executed! ${data.successful_solutions}/${data.total_solutions} successful`, 'success');
-                    addLogEntry('EXECUTION', `Batch execution completed: ${data.successful_solutions}/${data.total_solutions} successful`, 'INFO');
-                } else {
-                    showNotification('Some solutions failed to execute', 'warning');
-                    addLogEntry('EXECUTION', `Batch execution completed with errors`, 'WARNING');
-                }
-            } catch (error) {
-                showNotification('Batch execution failed: ' + error.message, 'danger');
-                addLogEntry('ERROR', `Batch execution error: ${error.message}`, 'ERROR');
-            } finally {
-                hideLoading();
+        } catch (error) {
+            if (error.name === 'AbortError') {
+                displayError('Analysis timed out. Please try again.');
+                showNotification('Analysis timed out', 'danger');
+                addLogEntry('ERROR', 'Analysis timed out after 30s', 'ERROR');
+            } else {
+                displayError('Analysis failed: Solution not found');
+                showNotification('Analysis failed — check backend connection', 'danger');
+                addLogEntry('ERROR', `Analysis failed: ${error.message}`, 'ERROR');
             }
-        }
-
-        function showExecutionResults(results) {
-            const container = document.getElementById('resultsContainer');
-            
-            const resultsHtml = results.map((data, index) => {
-                const statusClass = data.success ? 'success' : 'danger';
-                const statusIcon = data.success ? 'check-circle' : 'times-circle';
-                
-                return `
-                    <div class="execution-results mt-3">
-                        <h6 class="text-${statusClass} mb-3">
-                            <i class="fas fa-${statusIcon} me-2"></i>
-                            Solution ${data.solution_id !== undefined ? data.solution_id + 1 : index + 1}: ${data.success ? 'Successful' : 'Failed'}
-                        </h6>
-                        
-                        <div class="row mb-3">
-                            <div class="col-md-8">
-                                <strong>Command Executed:</strong>
-                                <div class="command-preview mt-1">
-                                    ${escapeHtml(data.command || 'N/A')}
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <strong>Return Code:</strong>
-                                <span class="badge ${data.return_code === 0 ? 'bg-success' : 'bg-danger'} ms-2">
-                                    ${escapeHtml(String(data.return_code ?? ''))}
-                                </span>
-                            </div>
-                        </div>
-                        
-                        ${data.output ? `
-                            <div class="mb-3">
-                                <strong>Output:</strong>
-                                <pre class="bg-light p-3 rounded mt-2 small">${escapeHtml(data.output)}</pre>
-                            </div>
-                        ` : ''}
-                        
-                        ${data.error ? `
-                            <div class="mb-3">
-                                <strong>Error Message:</strong>
-                                <pre class="bg-danger text-white p-3 rounded mt-2 small">${escapeHtml(data.error)}</pre>
-                            </div>
-                        ` : ''}
-                        
-                        ${data.simulation_mode ? `
-                            <div class="alert alert-info">
-                                <i class="fas fa-info-circle me-2"></i>
-                                This was executed in simulation mode for safety.
-                            </div>
-                        ` : ''}
-                    </div>
-                `;
-            }).join('');
-
-            container.innerHTML += resultsHtml;
-        }
-
-        function clearInput() {
-            document.getElementById('errorInput').value = '';
-            const screenshot = document.getElementById('screenshotInput');
-            if (screenshot) screenshot.value = '';
-            clearResults();
-            addLogEntry('SYSTEM', 'Input cleared', 'INFO');
-        }
-
-        function clearResults() {
-            document.getElementById('resultsSection').style.display = 'none';
-            currentSolutions = [];
-            currentSelectedSolution = null;
-        }
-
-        async function loadStats() {
-            try {
-                const response = await fetch('/stats');
-                const data = await response.json();
-                if (!data.success || !data.stats) return;
-                const s = data.stats;
-                document.getElementById('analysisCount').textContent = s.total_executions || 0;
-                document.getElementById('successRate').textContent = `${s.success_rate || 0}%`;
-                document.getElementById('aiMode').textContent = s.ai_mode || 'semantic';
-            } catch (error) {
-                addLogEntry('ERROR', `Stats load failed: ${error.message}`, 'ERROR');
-            }
-        }
-
-        function updateStats() {
+        } finally {
+            clearTimeout(timeoutId);
+            hideLoading();
+            document.getElementById('analyzeBtn').classList.remove('loading');
             loadStats();
         }
+    }
 
-        function refreshLogs() {
-            const category = document.getElementById('logCategory').value;
-            const container = document.getElementById('logsContainer');
-            
-            let filteredLogs = activityLog;
-            if (category) {
-                filteredLogs = activityLog.filter(log => log.category === category);
-            }
-            
-            if (filteredLogs.length === 0) {
-                container.innerHTML = '<div class="log-entry">No logs available for selected filter.</div>';
-                return;
-            }
+    // ── Display solutions ──────────────────
+    function displaySolutions(data) {
+        const container = document.getElementById('resultsContainer');
+        const solutions = data.solutions || [];
 
-            const logHtml = filteredLogs.slice(0, 20).map(log => `
-                <div class="log-entry log-level-${log.level}">
-                    <span class="log-timestamp">[${log.timestamp}]</span>
-                    <span class="log-level">${log.level}:</span>
-                    <span class="log-message">${log.message}</span>
+        const cards = solutions.map((sol, i) => {
+            const rate = Number(sol.success_rate || 0);
+            const src  = (sol.source || 'database').toLowerCase();
+            const rateClass = rate >= 80 ? 'rate-hi' : rate >= 50 ? 'rate-mid' : 'rate-lo';
+
+            let srcBadge = '';
+            if (src === 'claude')
+                srcBadge = `<span class="sol-badge badge-claude"><i class="fas fa-robot" style="font-size:0.55rem;"></i> AI Suggested</span>`;
+            else if (src === 'gemini')
+                srcBadge = `<span class="sol-badge badge-gemini"><i class="fas fa-bolt" style="font-size:0.55rem;"></i> AI Enhanced</span>`;
+            else
+                srcBadge = `<span class="sol-badge badge-kb"><i class="fas fa-database" style="font-size:0.55rem;"></i> Knowledge Base</span>`;
+
+            const verifiedBadge = sol.claude_note
+                ? `<span class="sol-badge badge-verified"><i class="fas fa-circle-check" style="font-size:0.55rem;"></i> Claude Verified</span>`
+                : '';
+
+            const cmdClass = src === 'claude' ? 'cmd-claude' : src === 'gemini' ? 'cmd-gemini' : '';
+            const srcClass = src === 'claude' ? 'source-claude' : src === 'gemini' ? 'source-gemini' : 'source-database';
+
+            const cmdSafe  = escapeForSingleQuote(sol.command || '');
+            const descSafe = escapeForSingleQuote(sol.description || '');
+
+            return `
+                <div class="solution-card ${srcClass}" style="animation-delay:${i * 80}ms;" role="article" aria-label="Solution ${i+1}">
+                    <div class="solution-card-header">
+                        <div class="solution-title-row">
+                            <span class="sol-num">SOL-${String(i+1).padStart(2,'0')}</span>
+                            ${srcBadge}
+                            ${verifiedBadge}
+                        </div>
+                        <span class="success-rate-pill ${rateClass}">${rate}% success</span>
+                    </div>
+                    <div class="solution-card-body">
+                        <div class="sol-desc">${escapeHtml(sol.description || 'No description')}</div>
+                        <code class="sol-command ${cmdClass}">${escapeHtml(sol.command || '')}</code>
+                        ${sol.claude_note ? `<div class="sol-claude-note"><i class="fas fa-robot" style="margin-right:4px;"></i>${escapeHtml(sol.claude_note)}</div>` : ''}
+                        <div class="solution-actions">
+                            <button class="btn-execute" onclick="showConfirmModal(${i})">
+                                <i class="fas fa-bolt" style="font-size:0.7rem;"></i> Execute
+                            </button>
+                            <button class="btn-feedback fixed" onclick="sendFeedback('${cmdSafe}','${descSafe}','fixed')">
+                                <i class="fas fa-check" style="font-size:0.65rem;"></i> Fixed
+                            </button>
+                            <button class="btn-feedback broken" onclick="sendFeedback('${cmdSafe}','${descSafe}','not_fixed')">
+                                <i class="fas fa-xmark" style="font-size:0.65rem;"></i> Didn't Work
+                            </button>
+                        </div>
+                    </div>
                 </div>
-            `).join('');
+            `;
+        }).join('');
 
-            container.innerHTML = logHtml;
+        container.innerHTML = `
+            <div class="d-flex justify-between align-center mb-sm">
+                <span class="result-count-badge">
+                    <i class="fas fa-circle-check" style="font-size:0.65rem;"></i>
+                    ${solutions.length} FIX${solutions.length !== 1 ? 'ES' : ''} FOUND
+                </span>
+                <button class="btn-ghost" onclick="clearResults()" style="padding:0.25rem 0.75rem; font-size:0.72rem;">
+                    <i class="fas fa-times"></i> Dismiss
+                </button>
+            </div>
+            ${cards}
+            ${solutions.length > 1 ? `
+                <div class="exec-all-row">
+                    <button class="btn-exec-all" onclick="executeAllSolutions()">
+                        <i class="fas fa-bolt"></i>
+                        Execute All Solutions
+                    </button>
+                </div>
+            ` : ''}
+        `;
+
+        document.getElementById('resultsSection').style.display = 'block';
+    }
+
+    function displayError(msg) {
+        document.getElementById('resultsContainer').innerHTML = `
+            <div class="error-alert">
+                <i class="fas fa-triangle-exclamation" style="flex-shrink:0;margin-top:1px;"></i>
+                <span>${escapeHtml(msg)}</span>
+            </div>
+        `;
+        document.getElementById('resultsSection').style.display = 'block';
+    }
+
+    // ── Execute ────────────────────────────
+    function showConfirmModal(idx) {
+        if (!currentSolutions || idx >= currentSolutions.length) return;
+        currentSelectedSolution = idx;
+        const sol = currentSolutions[idx];
+        document.getElementById('command-description').textContent = sol.description;
+        document.getElementById('understand-checkbox').checked = false;
+        document.getElementById('execute-confirm').disabled = true;
+        openModal();
+    }
+
+    async function executeSelectedSolution() {
+        if (currentSelectedSolution === null) return;
+        closeModal();
+        showLoading('EXECUTING SOLUTION...');
+        addLogEntry('EXECUTION', `Executing solution ${currentSelectedSolution + 1}...`, 'INFO');
+
+        try {
+            const response = await fetch('/execute', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ solution_id: currentSelectedSolution })
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            showExecutionResults([data]);
+            if (data.success) {
+                showNotification('Solution executed successfully!', 'success');
+                addLogEntry('EXECUTION', `Command: ${data.command} | Completed`, 'INFO');
+            } else {
+                showNotification('Execution returned an error', 'danger');
+                addLogEntry('EXECUTION', `Execution failed: ${data.error}`, 'ERROR');
+            }
+        } catch (error) {
+            showNotification('Execution failed: ' + error.message, 'danger');
+            addLogEntry('ERROR', `Execution error: ${error.message}`, 'ERROR');
+        } finally {
+            hideLoading();
+            currentSelectedSolution = null;
         }
+    }
 
-        function clearLogs() {
-            if (!confirm('Are you sure you want to clear the client-side activity log?')) return;
-            
-            activityLog = [];
-            refreshLogs();
-            addLogEntry('SYSTEM', 'Client-side activity log cleared', 'INFO');
-            showNotification('Client-side activity log cleared', 'info');
+    async function executeAllSolutions() {
+        if (!currentSolutions || currentSolutions.length === 0) return;
+        showLoading(`EXECUTING ${currentSolutions.length} SOLUTIONS...`);
+        addLogEntry('EXECUTION', `Batch executing ${currentSolutions.length} solutions...`, 'INFO');
+
+        try {
+            const response = await fetch('/execute-all', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            showExecutionResults(data.results || []);
+            if (data.results) {
+                data.results.forEach(r => {
+                    addLogEntry('EXECUTION',
+                        `CMD: ${r.command} | ${r.success ? 'OK' : 'FAIL'}`,
+                        r.success ? 'INFO' : 'ERROR'
+                    );
+                });
+            }
+            if (data.success) {
+                showNotification(`All done! ${data.successful_solutions}/${data.total_solutions} successful`, 'success');
+            } else {
+                showNotification('Some solutions failed — check results', 'warning');
+            }
+        } catch (error) {
+            showNotification('Batch execution failed: ' + error.message, 'danger');
+            addLogEntry('ERROR', `Batch error: ${error.message}`, 'ERROR');
+        } finally {
+            hideLoading();
         }
+    }
 
-        async function checkSystemHealth() {
-            try {
-                const response = await fetch('/health');
-                
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-                }
+    function showExecutionResults(results) {
+        const container = document.getElementById('resultsContainer');
+        const html = results.map((d, i) => {
+            const ok = d.success;
+            return `
+                <div class="exec-result">
+                    <div class="exec-result-header ${ok ? 'success' : 'fail'}">
+                        <i class="fas fa-${ok ? 'circle-check' : 'circle-xmark'}"></i>
+                        Solution ${d.solution_id !== undefined ? d.solution_id + 1 : i + 1}: ${ok ? 'EXECUTED' : 'FAILED'}
+                        <span style="margin-left:auto; font-family:var(--mono); font-size:0.65rem; padding:0.15rem 0.4rem; border:1px solid ${ok ? 'rgba(0,212,168,0.3)' : 'rgba(255,51,85,0.3)'}; border-radius:2px; color:${ok ? 'var(--jade)' : 'var(--crimson)'};">
+                            RC:${escapeHtml(String(d.return_code ?? '?'))}
+                        </span>
+                    </div>
+                    <div style="font-family:var(--mono);font-size:0.65rem;color:var(--text-dim);margin-bottom:0.4rem;letter-spacing:0.08em;">COMMAND</div>
+                    <code class="sol-command" style="margin-bottom:${d.output ? '0.75rem' : '0'};">${escapeHtml(d.command || 'N/A')}</code>
+                    ${d.output ? `<div class="exec-output">${escapeHtml(d.output)}</div>` : ''}
+                    ${d.error  ? `<div class="exec-output" style="color:var(--crimson); border-color:rgba(255,51,85,0.2);">${escapeHtml(d.error)}</div>` : ''}
+                    ${d.simulation_mode ? `<div class="modal-alert info" style="margin-top:0.5rem; font-size:0.7rem;"><i class="fas fa-info-circle"></i> Executed in simulation mode.</div>` : ''}
+                </div>
+            `;
+        }).join('');
+        container.innerHTML += html;
+    }
 
-                const data = await response.json();
+    // ── Feedback ───────────────────────────
+    async function sendFeedback(command, description, result) {
+        if (!command) { showNotification('Cannot submit feedback: missing command', 'warning'); return; }
+        try {
+            const res  = await fetch('/feedback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ solution_command: command, solution_description: description, result })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showNotification(`Feedback saved — new rate: ${data.new_success_rate}%`, 'success');
+                addLogEntry('ANALYSIS', `Feedback: ${result} for "${command}"`, 'INFO');
+            } else {
+                showNotification(data.error || 'Failed to save feedback', 'danger');
+            }
+        } catch (e) {
+            showNotification('Feedback request failed: ' + e.message, 'danger');
+        }
+    }
 
-                // Update AI status
-                document.getElementById('aiStatus').innerHTML = 
-                    `<i class="fas fa-robot me-1"></i>AI: ${data.ai_components}`;
-                    
-                // Update AI mode in stats
-                const aiModeText = data.ai_components === 'loaded' ? 'Advanced' : 
-                                  data.ai_components === 'loading' ? 'Loading...' :
-                                  data.ai_components === 'error' ? 'Error' : 'Fallback';
-                document.getElementById('aiMode').textContent = aiModeText;
+    // ── System health ──────────────────────
+    async function checkSystemHealth() {
+        try {
+            const res  = await fetch('/health');
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
 
-                document.getElementById('systemStatus').innerHTML = 
-                    `<i class="fas fa-server me-1"></i>System: ${data.status}`;
+            const aiDot  = document.getElementById('aiDot');
+            const aiText = document.getElementById('aiStatusText');
+            const status = data.ai_components;
+            aiText.textContent = `AI: ${status ? status.toUpperCase() : 'UNKNOWN'}`;
+            if (status === 'loaded') {
+                aiDot.classList.remove('warn');
+                aiDot.classList.add('online');
+            }
 
-                // Update plugin status
-                if (data.active_plugin) {
-                    document.getElementById('pluginStatus').innerHTML = 
-                        `<i class="fas fa-puzzle-piece me-1"></i>Plugin: ${data.active_plugin}`;
-                }
+            document.getElementById('aiMode').textContent =
+                status === 'loaded' ? 'Advanced' :
+                status === 'loading' ? 'Loading...' :
+                status === 'error' ? 'Error' : 'Fallback';
 
-                addLogEntry('SYSTEM', `Health check: AI ${data.ai_components}, System ${data.status}`, 'INFO');
+            addLogEntry('SYSTEM', `Health: AI ${status}, System ${data.status}`, 'INFO');
+        } catch (error) {
+            document.getElementById('aiStatusText').textContent = 'AI: ERROR';
+            document.getElementById('aiMode').textContent = 'Offline';
+            addLogEntry('ERROR', `Health check failed: ${error.message}`, 'ERROR');
+        }
+    }
 
-            } catch (error) {
-                document.getElementById('aiStatus').innerHTML = 
-                    '<i class="fas fa-robot me-1"></i>AI: Error';
-                document.getElementById('systemStatus').innerHTML = 
-                    '<i class="fas fa-server me-1"></i>System: Error';
-                document.getElementById('aiMode').textContent = 'Offline';
-                
-                addLogEntry('ERROR', `Health check failed: ${error.message}`, 'ERROR');
+    // ── Stats ──────────────────────────────
+    async function loadStats() {
+        try {
+            const res  = await fetch('/stats');
+            const data = await res.json();
+            if (!data.success || !data.stats) return;
+            const s = data.stats;
+            document.getElementById('analysisCount').textContent = s.total_executions || 0;
+            document.getElementById('successRate').textContent   = `${s.success_rate || 0}%`;
+            const mode = s.ai_mode || 'semantic';
+            document.getElementById('aiMode').textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
+        } catch (e) {
+            addLogEntry('ERROR', `Stats load failed: ${e.message}`, 'ERROR');
+        }
+    }
+
+    // ── System info ────────────────────────
+    async function loadSystemInfo() {
+        showLoading('FETCHING SYSTEM INFO...');
+        try {
+            const res  = await fetch('/system-info');
+            const data = await res.json();
+            if (!data.success) throw new Error(data.error || 'Failed');
+            renderSystemInfo(data.data || {});
+        } catch (e) {
+            renderSystemInfo(null, e.message);
+            addLogEntry('ERROR', `System info failed: ${e.message}`, 'ERROR');
+        } finally {
+            hideLoading();
+        }
+    }
+
+    function renderSystemInfo(info, errorMsg) {
+        const set = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+        if (!info) {
+            set('sys-ram', `Error: ${errorMsg || 'N/A'}`);
+            ['sys-disk','sys-battery','sys-network','sys-wifi'].forEach(id => set(id, '—'));
+            const proc = document.getElementById('sys-processes');
+            if (proc) proc.innerHTML = `<div style="font-family:var(--mono);font-size:0.72rem;color:var(--crimson);">Failed to load: ${escapeHtml(errorMsg)}</div>`;
+            return;
+        }
+        set('sys-ram',     info.ram     ? `${info.ram.percent}% — ${info.ram.used_gb}/${info.ram.total_gb} GB` : 'N/A');
+        set('sys-disk',    info.disk    ? `${info.disk.percent}% — ${info.disk.used_gb}/${info.disk.total_gb} GB` : 'N/A');
+        set('sys-battery', info.battery ? `${info.battery.percent}%${info.battery.plugged ? ' · plugged' : ''}` : 'N/A');
+        set('sys-network', info.network && info.network.length
+            ? info.network.map(n => `${n.interface} (${n.speed}Mbps) ${n.ips ? n.ips.join(', ') : ''}`).join(' | ')
+            : 'No active interfaces');
+        set('sys-wifi', info.wifi && info.wifi.ssid ? `SSID: ${info.wifi.ssid}` : 'No Wi-Fi');
+
+        const proc = document.getElementById('sys-processes');
+        if (proc) {
+            if (info.processes && info.processes.length) {
+                const rows = info.processes.map(p => `
+                    <tr>
+                        <td>${escapeHtml(String(p.pid ?? ''))}</td>
+                        <td>${escapeHtml(String(p.name || 'N/A'))}</td>
+                        <td>${escapeHtml(String(p.cpu_percent ?? 0))}%</td>
+                        <td>${escapeHtml(String(p.memory_percent ? p.memory_percent.toFixed(1) : 0))}%</td>
+                    </tr>
+                `).join('');
+                proc.innerHTML = `<table class="proc-table"><thead><tr><th>PID</th><th>Process</th><th>CPU%</th><th>RAM%</th></tr></thead><tbody>${rows}</tbody></table>`;
+            } else {
+                proc.innerHTML = `<div style="font-family:var(--mono);font-size:0.72rem;color:var(--text-dim);">No process data available.</div>`;
             }
         }
+    }
 
-        // Refresh health status every 30 seconds
-        setInterval(checkSystemHealth, 30000);
+    // ── Activity log ───────────────────────
+    function addLogEntry(category, message, level = 'INFO') {
+        const timestamp = new Date().toLocaleTimeString();
+        activityLog.unshift({ timestamp, category, message, level });
+        if (activityLog.length > 100) activityLog = activityLog.slice(0, 100);
+        renderActivityLog();
+    }
 
-        // Auto-refresh logs every 10 seconds
-        setInterval(refreshLogs, 10000);
+    function setLogFilter(btn, cat) {
+        document.querySelectorAll('.filter-chip').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeLogFilter = cat;
+        renderActivityLog();
+    }
 
-        // Auto-refresh plugin info every 30 seconds if in loading status
-        setInterval(() => {
-            if (document.getElementById('plugins-panel').classList.contains('active')) {
-                // Check if we're currently showing loading status
-                const container = document.getElementById('pluginsList');
-                if (container.innerHTML.includes('Loading AI Plugins')) {
-                    loadPluginInfo();
-                }
-            }
-        }, 30000);
-
-        // ── AI Activity Log ─────────────────────────────────────────────
-        let _aiActivityLog = [];
-
-        function pushAiActivityLog(entry) {
-            const ts = new Date().toLocaleTimeString();
-            _aiActivityLog.unshift({ ts, ...entry });
-            if (_aiActivityLog.length > 20) _aiActivityLog = _aiActivityLog.slice(0, 20);
-            renderAiActivityLog();
+    function renderActivityLog() {
+        const container = document.getElementById('logsContainer');
+        let filtered = activeLogFilter
+            ? activityLog.filter(l => l.category === activeLogFilter)
+            : activityLog;
+        if (filtered.length === 0) {
+            container.innerHTML = `<div class="sidebar-log-entry"><span class="slog-msg">No logs for filter.</span></div>`;
+            return;
         }
+        container.innerHTML = filtered.slice(0, 20).map(l => `
+            <div class="sidebar-log-entry">
+                <span class="slog-ts">[${l.timestamp}]</span>
+                <span class="slog-level-${l.level}">[${l.level}]</span>
+                <span class="slog-msg">${escapeHtml(l.message)}</span>
+            </div>
+        `).join('');
+    }
 
-        function clearAiActivityLog() {
-            _aiActivityLog = [];
-            renderAiActivityLog();
-        }
+    function clearLogs() {
+        if (!confirm('Clear the activity log?')) return;
+        activityLog = [];
+        renderActivityLog();
+        addLogEntry('SYSTEM', 'Log cleared', 'INFO');
+    }
 
-        function renderAiActivityLog() {
-            const el = document.getElementById('aiActivityLog');
-            if (!el) return;
-            if (!_aiActivityLog.length) {
-                el.innerHTML = '<div style="color:#484f58;font-style:italic;">No activity yet.</div>';
-                return;
-            }
-            el.innerHTML = _aiActivityLog.map(e => {
-                const sourceColor = e.match_source === 'claude_fallback' ? '#f78166'
-                    : e.match_source && e.match_source.includes('vision') ? '#3fb950'
-                    : '#3fb950';
-                const claudeTag  = e.claude_used    ? `<span class="log-claude">[Claude✓]</span> ` : '';
-                const fbTag      = e.fallback_used  ? `<span class="log-fallback">[FallbackAI]</span> ` : '';
-                const safetyTag  = e.safety_toggle  ? `<span style="color:#bc8cff;">[Safety ON]</span> ` : '';
-                const extracted  = e.extracted_text ? `<br><span style="color:#484f58;">  └ Vision extracted: "${escapeHtml(e.extracted_text)}"</span>` : '';
-                return `<div class="ai-log-entry">
-                    <span class="log-time">${e.ts}</span>
-                    ${claudeTag}${fbTag}${safetyTag}
-                    <span class="log-source" style="color:${sourceColor};">[${e.match_source || 'semantic'}]</span>
-                    <span style="color:#e6edf3;"> ${escapeHtml(e.query)}</span>
-                    → <span style="color:#8b949e;">${escapeHtml(e.problem || 'N/A')}</span>
-                    <span style="color:#484f58;">(${e.solutions_count} fix${e.solutions_count !== 1 ? 'es' : ''})</span>
-                    ${extracted}
-                </div>`;
-            }).join('');
+    // ── AI Activity log ────────────────────
+    function pushAiActivityLog(entry) {
+        const ts = new Date().toLocaleTimeString();
+        _aiActivityLog.unshift({ ts, ...entry });
+        if (_aiActivityLog.length > 20) _aiActivityLog = _aiActivityLog.slice(0, 20);
+        renderAiActivityLog();
+    }
+
+    function clearAiActivityLog() {
+        _aiActivityLog = [];
+        renderAiActivityLog();
+    }
+
+    function renderAiActivityLog() {
+        const el = document.getElementById('aiActivityLog');
+        if (!el) return;
+        if (!_aiActivityLog.length) {
+            el.innerHTML = `<div style="color:var(--text-dim);font-style:italic;">// No activity yet.</div>`;
+            return;
         }
-    </script>
+        el.innerHTML = _aiActivityLog.map(e => {
+            const srcColor = e.match_source === 'claude_fallback' ? 'var(--crimson)' : 'var(--jade)';
+            const claudeTag = e.claude_used   ? `<span class="log-cl">[Claude✓]</span> ` : '';
+            const fbTag     = e.fallback_used  ? `<span class="log-fb">[FallbackAI]</span> ` : '';
+            const safetyTag = e.safety_toggle  ? `<span class="log-safe">[Safety·ON]</span> ` : '';
+            const extracted = e.extracted_text ? `<br><span style="color:var(--text-dim); padding-left:1rem;">└ Vision: "${escapeHtml(e.extracted_text)}"</span>` : '';
+            return `<div class="ai-log-entry">
+                <span class="log-ts">${e.ts}</span>
+                ${claudeTag}${fbTag}${safetyTag}
+                <span class="log-src" style="color:${srcColor};">[${e.match_source || 'semantic'}]</span>
+                <span class="log-body"> ${escapeHtml(e.query)}</span>
+                <span style="color:var(--text-dim);"> → ${escapeHtml(e.problem || 'N/A')}</span>
+                <span style="color:var(--text-dim);opacity:0.6;"> (${e.solutions_count} fix${e.solutions_count !== 1 ? 'es' : ''})</span>
+                ${extracted}
+            </div>`;
+        }).join('');
+    }
+
+    // ── UI Utilities ───────────────────────
+    function showLoading(msg = 'PROCESSING...') {
+        document.getElementById('loadingMessage').textContent = msg;
+        document.getElementById('loadingOverlay').classList.add('show');
+    }
+
+    function hideLoading() {
+        document.getElementById('loadingOverlay').classList.remove('show');
+    }
+
+    function showNotification(message, type = 'success') {
+        const iconMap = { success: 'fa-circle-check', danger: 'fa-circle-xmark', info: 'fa-circle-info', warning: 'fa-triangle-exclamation' };
+        const toast = document.createElement('div');
+        toast.className = `fm-toast ${type}`;
+
+        const icon = document.createElement('i');
+        icon.className = `fas ${iconMap[type] || iconMap.info} toast-icon ${type}`;
+
+        const text = document.createElement('span');
+        text.className = 'toast-text';
+        text.textContent = message;
+
+        toast.appendChild(icon);
+        toast.appendChild(text);
+        document.getElementById('toastStack').appendChild(toast);
+
+        setTimeout(() => { if (toast.parentNode) toast.remove(); }, 5000);
+    }
+
+    function clearInput() {
+        document.getElementById('errorInput').value = '';
+        const ss = document.getElementById('screenshotInput');
+        if (ss) ss.value = '';
+        clearResults();
+        addLogEntry('SYSTEM', 'Input cleared', 'INFO');
+    }
+
+    function clearResults() {
+        document.getElementById('resultsSection').style.display = 'none';
+        currentSolutions = [];
+        currentSelectedSolution = null;
+    }
+
+    function escapeHtml(value) {
+        const div = document.createElement('div');
+        div.appendChild(document.createTextNode(String(value ?? '')));
+        return div.innerHTML;
+    }
+
+    function escapeForSingleQuote(value) {
+        return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    // ── Periodic refreshes ─────────────────
+    setInterval(checkSystemHealth, 30000);
+    setInterval(renderActivityLog, 10000);
+</script>
 </body>
 </html>

@@ -62,7 +62,7 @@ Every executed command is logged to SQLite (`command_executions` table). User fe
 | Feedback loop | SQLite tracks per-command success rates over time |
 | AI Activity Log | Terminal-style panel showing which AI layers fired |
 | Stats dashboard | Total fixes, success rate, 24h activity — all from real DB |
-| Dark premium UI | Bootstrap 5, CSS animations, source badges |
+| War Room UI | Custom dark diagnostic theme — Rajdhani + JetBrains Mono, amber/jade palette, scanline overlay, animated solution cards |
 
 ---
 
@@ -83,6 +83,8 @@ python app.py
 ```
 
 Open `http://127.0.0.1:5050`
+
+**Access from another device (phone/tablet):** Flask binds to `0.0.0.0`, so any device on the same network can reach it. Run `ipconfig` to find your machine's local IP, then open `http://<your-ip>:5050` on the other device.
 
 ### Environment Variables
 
@@ -107,10 +109,9 @@ FIXMATE/
 ├── db.py                   # SQLite schema, analytics, feedback helpers
 ├── issues.json             # 175-entry knowledge base
 ├── templates/
-│   └── enhanced_index.html # Dark premium UI
+│   └── enhanced_index.html # War Room diagnostic UI (custom CSS/JS, no framework)
 ├── scripts/
-│   ├── expand_kb.py        # KB generation/expansion tool
-│   └── demo_setup.py       # Seeds realistic feedback history for demos
+│   └── expand_kb.py        # KB generation/expansion tool (AI-generated via Gemini)
 ├── requirements.txt        # Pinned dependencies
 └── .env.example            # API key template
 ```
@@ -142,7 +143,7 @@ FIXMATE/
 | Safety verification | Anthropic Claude (claude-opus-4-6) |
 | Vision + fallback | Google Gemini (gemini-2.0-flash) |
 | Database | SQLite via `db.py` |
-| Frontend | Bootstrap 5, vanilla JS |
+| Frontend | Vanilla JS, custom CSS (Rajdhani + JetBrains Mono), Bootstrap 5 utilities |
 
 ---
 

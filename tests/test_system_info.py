@@ -1,8 +1,9 @@
 import time
 import sys
 import unittest
+from pathlib import Path
 
-sys.path.insert(0, r"D:/HackSRM 7.0 Hackathon/FIXMATE")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import app  # noqa: E402
 
 
