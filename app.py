@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 import os
 import json
 import logging
@@ -35,13 +35,17 @@ try:
 except Exception:
     load_dotenv = None
 try:
-    import google.generativeai as genai  # type: ignore
+    from google import genai
 except Exception:
     genai = None
 try:
     import anthropic  # type: ignore
 except Exception:
     anthropic = None
+try:
+    from groq import Groq  # type: ignore
+except ImportError:
+    Groq = None
 
 FROZEN = bool(getattr(sys, "frozen", False))
 BASE_PATH = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) if FROZEN else Path(__file__).resolve().parent
@@ -71,6 +75,9 @@ _GEMINI_MODEL_LOCK = threading.Lock()
 
 _CLAUDE_CLIENT = None
 _CLAUDE_CLIENT_LOCK = threading.Lock()
+
+_GROQ_CLIENT = None
+_GROQ_CLIENT_LOCK = threading.Lock()
 
 
 def _run_safe_command(cmd: str) -> dict:
@@ -400,6 +407,8 @@ def _get_ai_mode() -> str:
         modes.append("gemini")
     if _get_claude_client() is not None:
         modes.append("claude")
+    if _get_groq_client() is not None:
+        modes.append("groq")
     return "+".join(modes)
 
 
@@ -423,9 +432,8 @@ def _get_gemini_model() -> tuple[object | None, str | None]:
     with _GEMINI_MODEL_LOCK:
         # Re-check inside the lock to handle concurrent first callers.
         if _GEMINI_MODEL is None or _GEMINI_MODEL_NAME != model_name:
-            genai.configure(api_key=api_key)
             _GEMINI_MODEL_NAME = model_name
-            _GEMINI_MODEL = genai.GenerativeModel(model_name)
+            _GEMINI_MODEL = genai.Client(api_key=api_key)
     return _GEMINI_MODEL, None
 
 
@@ -474,7 +482,7 @@ def _gemini_generate_content(
 
     def _call(config: dict) -> Tuple[object | None, str | None]:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(model.generate_content, prompt, generation_config=config)
+            future = executor.submit(model.models.generate_content, model=_GEMINI_MODEL_NAME, contents=prompt, config=config)
             try:
                 return future.result(timeout=timeout_seconds), None
             except concurrent.futures.TimeoutError:
@@ -615,6 +623,28 @@ def _merge_solutions(primary: List[dict], extra: List[dict]) -> List[dict]:
 
 def _claude_model_name() -> str:
     return os.environ.get("ANTHROPIC_MODEL", "claude-opus-4-6")
+
+
+def _groq_model_name() -> str:
+    return os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+
+
+def _get_groq_client():
+    global _GROQ_CLIENT
+    if Groq is None:
+        return None
+    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    if _GROQ_CLIENT is not None:
+        return _GROQ_CLIENT
+    with _GROQ_CLIENT_LOCK:
+        if _GROQ_CLIENT is None:
+            try:
+                _GROQ_CLIENT = Groq(api_key=api_key)
+            except Exception:
+                return None
+    return _GROQ_CLIENT
 
 
 def _get_claude_client():
@@ -823,6 +853,323 @@ def claude_generate_fixes(user_problem: str, system_context: dict | None = None)
         return []
 
 
+def groq_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict], system_context: dict | None = None) -> List[dict]:
+    if not solutions:
+        return []
+    client = _get_groq_client()
+    if client is None:
+        return solutions
+
+    sol_lines = "\n".join(
+        f"{index + 1}. Command: {sol.get('command', '')} | Description: {sol.get('description', '')}"
+        for index, sol in enumerate(solutions)
+    )
+
+    sys_ctx = ""
+    if system_context:
+        ram = system_context.get("ram")
+        disk = system_context.get("disk")
+        ctx_parts = []
+        if ram:
+            ctx_parts.append(
+                f"RAM usage: {ram.get('percent', '?')}% ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
+            )
+        if disk:
+            ctx_parts.append(
+                f"Disk usage: {disk.get('percent', '?')}% ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
+            )
+        if ctx_parts:
+            sys_ctx = "Current system state: " + ", ".join(ctx_parts) + ".\n"
+
+    prompt = (
+        f'A Windows user reported this EXACT problem: "{user_problem}"\n\n'
+        f'{sys_ctx}'
+        f'Our knowledge base matched this to the issue category: "{matched_issue}"\n\n'
+        f"Proposed fixes to evaluate:\n{sol_lines}\n\n"
+        "Your tasks:\n"
+        "1. Keep only fixes that are directly relevant and safe for this EXACT user problem. Remove anything unrelated or risky.\n"
+        "2. Re-order fixes from MOST likely to succeed to least likely, considering the user's specific symptoms and system state.\n"
+        "3. For each fix you keep, assign:\n"
+        "   - confidence: exactly one of 'high', 'medium', or 'low'\n"
+        "   - plain_english: 1-2 sentences explaining what the fix does for a non-technical user (no jargon)\n"
+        "   - claude_note: '[High confidence] Plain English here.' -- combine confidence label + plain_english into one short note\n"
+        "4. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
+        '[{"command":"...","description":"...","source":"database","confidence":"high|medium|low","plain_english":"...","claude_note":"[Confidence] Plain explanation."}]\n'
+        "If ALL proposed fixes are wrong or irrelevant, return exactly: []"
+    )
+    try:
+        response = client.chat.completions.create(
+            model=_groq_model_name(),
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.2,
+            max_tokens=2048,
+            timeout=10.0,
+        )
+        text = _clean_json_block(response.choices[0].message.content)
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            return solutions
+        verified: List[dict] = []
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            command = (item.get("command") or "").strip()
+            description = (item.get("description") or "").strip()
+            if not command and not description:
+                continue
+            verified.append(
+                {
+                    "command": command,
+                    "description": description,
+                    "claude_note": (item.get("claude_note") or "").strip(),
+                    "confidence": (item.get("confidence") or "medium").strip().lower(),
+                    "plain_english": (item.get("plain_english") or "").strip(),
+                    "source": item.get("source", "database"),
+                }
+            )
+        return verified
+    except Exception as exc:
+        app.logger.error("Groq verify failed or timed out: %s, switching to Gemini", exc)
+        return gemini_verify_fixes(user_problem, matched_issue, solutions, system_context)
+
+
+def groq_generate_fixes(user_problem: str, system_context: dict | None = None) -> List[dict]:
+    client = _get_groq_client()
+    if client is None:
+        return []
+
+    sys_ctx = ""
+    if system_context:
+        ram = system_context.get("ram")
+        disk = system_context.get("disk")
+        ctx_parts = []
+        if ram:
+            ctx_parts.append(
+                f"RAM: {ram.get('percent', '?')}% used ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
+            )
+        if disk:
+            ctx_parts.append(
+                f"Disk: {disk.get('percent', '?')}% used ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
+            )
+        if ctx_parts:
+            sys_ctx = "Current system state -- " + ", ".join(ctx_parts) + ".\n"
+
+    prompt = (
+        f'A Windows user has this specific problem: "{user_problem}"\n\n'
+        f'{sys_ctx}'
+        "No match was found in the knowledge base, so you must generate fixes from scratch.\n\n"
+        "Generate up to 5 safe Windows troubleshooting fixes. Requirements:\n"
+        "1. Order fixes from LEAST invasive to MOST invasive.\n"
+        "2. Every command must be directly copy-pasteable into a Windows cmd.exe or PowerShell terminal -- no placeholders.\n"
+        "3. For each fix, provide:\n"
+        "   - step_by_step: a brief explanation of WHY this fix works for this specific problem (1-2 sentences)\n"
+        "   - plain_english: what the command does in plain language a non-technical person can understand\n"
+        "   - confidence: 'high', 'medium', or 'low'\n"
+        "   - claude_note: '[Confidence] Plain English explanation.' combined into one note\n"
+        "4. Only use standard cmd.exe or PowerShell built-in commands. No destructive or irreversible actions.\n"
+        "5. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
+        '[{"command":"actual runnable command","description":"what it does","source":"groq","confidence":"high|medium|low","plain_english":"...","step_by_step":"why this works","claude_note":"[Confidence] Plain explanation."}]\n'
+        "If you cannot generate any safe relevant fix, return exactly: []"
+    )
+    try:
+        response = client.chat.completions.create(
+            model=_groq_model_name(),
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.2,
+            max_tokens=2048,
+            timeout=10.0,
+        )
+        text = _clean_json_block(response.choices[0].message.content)
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            return []
+        generated: List[dict] = []
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            command = (item.get("command") or "").strip()
+            description = (item.get("description") or "").strip()
+            if not command and not description:
+                continue
+            generated.append(
+                {
+                    "command": command,
+                    "description": description,
+                    "source": item.get("source", "groq"),
+                    "claude_note": (item.get("claude_note") or "").strip(),
+                    "confidence": (item.get("confidence") or "medium").strip().lower(),
+                    "plain_english": (item.get("plain_english") or "").strip(),
+                    "step_by_step": (item.get("step_by_step") or "").strip(),
+                }
+            )
+        return generated[:5]
+    except Exception as exc:
+        app.logger.error("Groq fallback failed or timed out: %s, switching to Gemini", exc)
+        return gemini_generate_fixes(user_problem, system_context)
+
+
+def gemini_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict], system_context: dict | None = None) -> List[dict]:
+    if not solutions:
+        return []
+    model, err = _get_gemini_model()
+    if err or not model:
+        return solutions
+
+    sol_lines = "\n".join(
+        f"{index + 1}. Command: {sol.get('command', '')} | Description: {sol.get('description', '')}"
+        for index, sol in enumerate(solutions)
+    )
+
+    sys_ctx = ""
+    if system_context:
+        ram = system_context.get("ram")
+        disk = system_context.get("disk")
+        ctx_parts = []
+        if ram:
+            ctx_parts.append(
+                f"RAM usage: {ram.get('percent', '?')}% ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
+            )
+        if disk:
+            ctx_parts.append(
+                f"Disk usage: {disk.get('percent', '?')}% ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
+            )
+        if ctx_parts:
+            sys_ctx = "Current system state: " + ", ".join(ctx_parts) + ".\n"
+
+    prompt = (
+        f'A Windows user reported this EXACT problem: "{user_problem}"\n\n'
+        f'{sys_ctx}'
+        f'Our knowledge base matched this to the issue category: "{matched_issue}"\n\n'
+        f"Proposed fixes to evaluate:\n{sol_lines}\n\n"
+        "Your tasks:\n"
+        "1. Keep only fixes that are directly relevant and safe for this EXACT user problem. Remove anything unrelated or risky.\n"
+        "2. Re-order fixes from MOST likely to succeed to least likely, considering the user's specific symptoms and system state.\n"
+        "3. For each fix you keep, assign:\n"
+        "   - confidence: exactly one of 'high', 'medium', or 'low'\n"
+        "   - plain_english: 1-2 sentences explaining what the fix does for a non-technical user (no jargon)\n"
+        "   - claude_note: '[High confidence] Plain English here.' -- combine confidence label + plain_english into one short note\n"
+        "4. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
+        '[{"command":"...","description":"...","source":"database","confidence":"high|medium|low","plain_english":"...","claude_note":"[Confidence] Plain explanation."}]\n'
+        "If ALL proposed fixes are wrong or irrelevant, return exactly: []"
+    )
+
+    response, request_error = _gemini_generate_content(
+        model, prompt, {"temperature": 0.2}, "gemini_verify_fixes"
+    )
+    if request_error:
+        app.logger.error("Gemini verify failed: %s", request_error)
+        return solutions
+
+    text = _get_response_text(response, "gemini_verify_fixes")
+    text = _clean_json_block(text)
+    if not text:
+        return solutions
+    try:
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            return solutions
+        verified: List[dict] = []
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            command = (item.get("command") or "").strip()
+            description = (item.get("description") or "").strip()
+            if not command and not description:
+                continue
+            verified.append(
+                {
+                    "command": command,
+                    "description": description,
+                    "claude_note": (item.get("claude_note") or "").strip(),
+                    "confidence": (item.get("confidence") or "medium").strip().lower(),
+                    "plain_english": (item.get("plain_english") or "").strip(),
+                    "source": item.get("source", "database"),
+                }
+            )
+        return verified
+    except Exception as exc:
+        app.logger.error("Gemini verify parse failed: %s", exc)
+        return solutions
+
+def gemini_generate_fixes(user_problem: str, system_context: dict | None = None) -> List[dict]:
+    model, err = _get_gemini_model()
+    if err or not model:
+        return []
+
+    sys_ctx = ""
+    if system_context:
+        ram = system_context.get("ram")
+        disk = system_context.get("disk")
+        ctx_parts = []
+        if ram:
+            ctx_parts.append(
+                f"RAM: {ram.get('percent', '?')}% used ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
+            )
+        if disk:
+            ctx_parts.append(
+                f"Disk: {disk.get('percent', '?')}% used ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
+            )
+        if ctx_parts:
+            sys_ctx = "Current system state -- " + ", ".join(ctx_parts) + ".\n"
+
+    prompt = (
+        f'A Windows user has this specific problem: "{user_problem}"\n\n'
+        f'{sys_ctx}'
+        "No match was found in the knowledge base, so you must generate fixes from scratch.\n\n"
+        "Generate up to 5 safe Windows troubleshooting fixes. Requirements:\n"
+        "1. Order fixes from LEAST invasive to MOST invasive.\n"
+        "2. Every command must be directly copy-pasteable into a Windows cmd.exe or PowerShell terminal -- no placeholders.\n"
+        "3. For each fix, provide:\n"
+        "   - step_by_step: a brief explanation of WHY this fix works for this specific problem (1-2 sentences)\n"
+        "   - plain_english: what the command does in plain language a non-technical person can understand\n"
+        "   - confidence: 'high', 'medium', or 'low'\n"
+        "   - claude_note: '[Confidence] Plain English explanation.' combined into one note\n"
+        "4. Only use standard cmd.exe or PowerShell built-in commands. No destructive or irreversible actions.\n"
+        "5. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
+        '[{"command":"actual runnable command","description":"what it does","source":"gemini","confidence":"high|medium|low","plain_english":"...","step_by_step":"why this works","claude_note":"[Confidence] Plain explanation."}]\n'
+        "If you cannot generate any safe relevant fix, return exactly: []"
+    )
+
+    response, request_error = _gemini_generate_content(
+        model, prompt, {"temperature": 0.2}, "gemini_generate_fixes"
+    )
+    if request_error:
+        app.logger.error("Gemini generate failed: %s", request_error)
+        return []
+
+    text = _get_response_text(response, "gemini_generate_fixes")
+    text = _clean_json_block(text)
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            return []
+        generated: List[dict] = []
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            command = (item.get("command") or "").strip()
+            description = (item.get("description") or "").strip()
+            if not command and not description:
+                continue
+            generated.append(
+                {
+                    "command": command,
+                    "description": description,
+                    "source": item.get("source", "gemini"),
+                    "claude_note": (item.get("claude_note") or "").strip(),
+                    "confidence": (item.get("confidence") or "medium").strip().lower(),
+                    "plain_english": (item.get("plain_english") or "").strip(),
+                    "step_by_step": (item.get("step_by_step") or "").strip(),
+                }
+            )
+        return generated[:5]
+    except Exception as exc:
+        app.logger.error("Gemini generate parse failed: %s", exc)
+        return []
+
+
 def _gemini_suggest_commands(user_error: str, problem: str, existing: List[dict]) -> Tuple[List[dict], str | None]:
     model, err = _get_gemini_model()
     if err:
@@ -1007,9 +1354,12 @@ def _analyze_issue_text(user_error: str, safety_toggle: bool) -> dict:
     score = 0.0
 
     if not found:
-        app.logger.warning("ANALYZE: no semantic match, trying Claude fallback")
+        app.logger.warning("ANALYZE: no semantic match, trying Groq fallback (or Gemini/Claude)")
         matched_problem = "AI-generated (no database match)"
-        solutions_raw = claude_generate_fixes(user_error, system_context=collect_system_info())
+        if _get_groq_client() is not None:
+            solutions_raw = groq_generate_fixes(user_error, system_context=collect_system_info())
+        else:
+            solutions_raw = claude_generate_fixes(user_error, system_context=collect_system_info())
         claude_used = bool(solutions_raw)
         fallback_used = bool(solutions_raw)
     else:
@@ -1020,11 +1370,14 @@ def _analyze_issue_text(user_error: str, safety_toggle: bool) -> dict:
         app.logger.info("ANALYZE: semantic match selected: %s", matched_problem)
 
         if safety_toggle and solutions_raw:
-            app.logger.info("ANALYZE: safety toggle on, verifying fixes with Claude")
-            verified = claude_verify_fixes(user_error, matched_problem, solutions_raw, system_context=collect_system_info())
+            app.logger.info("ANALYZE: safety toggle on, verifying fixes")
+            if _get_groq_client() is not None:
+                verified = groq_verify_fixes(user_error, matched_problem, solutions_raw, system_context=collect_system_info())
+            else:
+                verified = claude_verify_fixes(user_error, matched_problem, solutions_raw, system_context=collect_system_info())
             if verified:
                 solutions_raw = verified
-            claude_used = _get_claude_client() is not None
+            claude_used = _get_claude_client() is not None or _get_groq_client() is not None
 
         if _gemini_configured():
             gemini_solutions, gemini_error = _gemini_suggest_commands(
@@ -1111,16 +1464,18 @@ def analyze_image():
     mime_type = (image_file.content_type or "").strip().lower()
     if mime_type not in _ALLOWED_IMAGE_MIMES:
         return jsonify({"error": f"Unsupported file type '{mime_type}'. Upload PNG, JPG, or WEBP."}), 415
-    genai.configure(api_key=api_key)
-    vision_model = genai.GenerativeModel(_gemini_model_name())
+    client = genai.Client(api_key=api_key)
     extract_prompt = (
         "Read the screenshot and extract only the main Windows error message/code. "
         "Return a single plain text sentence. "
         "If no usable error text is visible, return exactly: no error detected"
     )
-    image_part = {"mime_type": mime_type, "data": base64.b64encode(image_bytes).decode("utf-8")}
+    image_part = {"mime_type": mime_type, "data": image_bytes}
     try:
-        response = vision_model.generate_content([extract_prompt, image_part])
+        response = client.models.generate_content(
+            model=_gemini_model_name(),
+            contents=[extract_prompt, image_part]
+        )
         extracted = _get_response_text(response, "analyze_image").strip()
     except Exception as exc:
         return jsonify({"error": f"Vision failed: {exc}"}), 500
@@ -1181,6 +1536,44 @@ def feedback():
             result=result,
         )
         new_rate = int(get_solution_success_rate(solution_command) * 100)
+        
+        # Self-learning: If the fix was successful, append it to issues.json
+        if result == "success" and user_error:
+            try:
+                issues_data = load_issues()
+                problem_to_save = matched_problem if matched_problem else user_error.lower()
+                
+                issue_found = False
+                for issue in issues_data:
+                    if issue.get("problem", "").lower() == problem_to_save.lower():
+                        issue_found = True
+                        sol_exists = any(s.get("command", "").lower() == solution_command.lower() for s in issue.get("solutions", []))
+                        if not sol_exists:
+                            issue.setdefault("solutions", []).append({
+                                "command": solution_command,
+                                "description": solution_description
+                            })
+                            break
+                            
+                if not issue_found:
+                    issues_data.append({
+                        "problem": problem_to_save.lower(),
+                        "solutions": [{
+                            "command": solution_command,
+                            "description": solution_description
+                        }]
+                    })
+                    
+                with open(ISSUES_PATH, "w", encoding="utf-8") as f:
+                    json.dump(issues_data, f, indent=2)
+                    
+                # Update AI engine cache
+                from ai_engine import precompute
+                precompute(issues_data)
+                app.logger.info(f"Self-learning: Added/Updated '{problem_to_save}' in issues.json")
+            except Exception as e:
+                app.logger.error(f"Self-learning failed to update issues.json: {e}")
+
         return jsonify(
             {
                 "success": True,
@@ -1360,6 +1753,7 @@ def system_info():
 @app.route("/plugins")
 def plugins():
     claude_enabled = _get_claude_client() is not None
+    groq_enabled = _get_groq_client() is not None
     return jsonify({
         "success": True,
         "status": "loaded",
@@ -1368,8 +1762,9 @@ def plugins():
         "ai_components": {
             "semantic_search": "sentence-transformers/all-MiniLM-L6-v2 (local)",
             "vision": f"{_gemini_model_name()} (configured={_gemini_configured()})",
+            "groq": f"{_groq_model_name()} (configured={groq_enabled})",
             "claude_safety": f"{_claude_model_name()} (configured={claude_enabled})",
-            "fallback": "Claude generated fixes when semantic match is low confidence",
+            "fallback": "Groq/Gemini/Claude generated fixes when semantic match is low confidence",
         },
     })
 
@@ -1396,18 +1791,43 @@ def plugins_benchmark():
     ), 400
 
 
+@app.route("/vision/start", methods=["POST"])
+def vision_start():
+    data = request.get_json(force=True)
+    goal = data.get("goal", "").strip()
+    if not goal:
+        return jsonify({"success": False, "error": "Goal required"}), 400
+    from vision_agent import vision_agent
+    success = vision_agent.start(goal)
+    return jsonify({"success": success})
+
+@app.route("/vision/stop", methods=["POST"])
+def vision_stop():
+    from vision_agent import vision_agent
+    vision_agent.stop()
+    return jsonify({"success": True})
+
+@app.route("/vision/status")
+def vision_status():
+    from vision_agent import vision_agent
+    return jsonify(vision_agent.get_status())
+
 if __name__ == "__main__":
-    # Elevate on Windows if not already admin
-    if os.name == "nt":
+    # Elevate on Windows if not already admin.
+    # Set AI_TS_NO_ELEVATE=1 to skip this (useful for dev terminals).
+    if os.name == "nt" and not _env_flag("AI_TS_NO_ELEVATE", default=False):
         try:
             if not ctypes.windll.shell32.IsUserAnAdmin():
-                # Relaunch with admin privileges
+                # Relaunch with admin privileges; pass flag so child skips re-elevation.
                 script = f'"{Path(__file__).resolve()}"'
                 params = script
-                ctypes.windll.shell32.ShellExecuteW(
+                import ctypes as _ct
+                _ct.windll.shell32.ShellExecuteW(
                     None, "runas", sys.executable, params, None, 1
                 )
                 raise SystemExit(0)
+        except SystemExit:
+            raise
         except Exception:
             pass
 
@@ -1421,5 +1841,12 @@ if __name__ == "__main__":
     _setup_console_hotkey()
     if _should_open_browser_now(debug_mode):
         _open_browser_delayed()
+
+    try:
+        from autopilot import start_autopilot
+        start_autopilot()
+        app.logger.info("Autopilot background service started.")
+    except Exception as e:
+        app.logger.error(f"Failed to start autopilot: {e}")
 
     app.run(host="0.0.0.0", port=5050, debug=debug_mode, use_reloader=debug_mode)

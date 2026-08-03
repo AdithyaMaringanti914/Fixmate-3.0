@@ -15,9 +15,9 @@ if load_dotenv:
     load_dotenv(dotenv_path=ROOT / '.env')
 
 try:
-    import google.generativeai as genai  # type: ignore
+    from google import genai
 except Exception as exc:  # pragma: no cover
-    raise SystemExit(f'google-generativeai is required: {exc}')
+    raise SystemExit(f'google-genai is required: {exc}')
 
 ISSUES_PATH = ROOT / 'issues.json'
 
@@ -87,9 +87,8 @@ def main() -> None:
     if not api_key:
         raise SystemExit('Missing GEMINI_API_KEY (or GOOGLE_API_KEY) in environment/.env')
 
-    genai.configure(api_key=api_key)
+    client = genai.Client(api_key=api_key)
     model_name = os.environ.get('GEMINI_MODEL', 'gemini-2.5-flash')
-    model = genai.GenerativeModel(model_name)
 
     if ISSUES_PATH.exists():
         existing = json.loads(ISSUES_PATH.read_text(encoding='utf-8'))
@@ -101,7 +100,10 @@ def main() -> None:
     for category in CATEGORIES:
         print(f'Generating: {category}')
         try:
-            response = model.generate_content(PROMPT.format(category=category))
+            response = client.models.generate_content(
+                model=model_name,
+                contents=PROMPT.format(category=category)
+            )
             text = (response.text or '').strip()
             if text.startswith('```'):
                 lines = text.splitlines()

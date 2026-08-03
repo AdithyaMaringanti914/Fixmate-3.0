@@ -644,6 +644,7 @@
 
         .solution-card.source-claude::before { background: var(--violet); }
         .solution-card.source-gemini::before { background: var(--sky); }
+        .solution-card.source-groq::before { background: var(--amber); }
         .solution-card.source-database::before { background: var(--jade); }
 
         .solution-card-header {
@@ -700,6 +701,12 @@
             color: var(--sky);
         }
 
+        .badge-groq {
+            background: rgba(245,166,35,0.1);
+            border: 1px solid rgba(245,166,35,0.3);
+            color: var(--amber);
+        }
+
         .badge-verified {
             background: rgba(0,212,168,0.08);
             border: 1px solid rgba(0,212,168,0.25);
@@ -750,6 +757,7 @@
 
         .sol-command.cmd-claude { border-left-color: var(--violet); color: #C4B5FD; }
         .sol-command.cmd-gemini { border-left-color: var(--sky); color: #93C5FD; }
+        .sol-command.cmd-groq { border-left-color: var(--amber); color: #FCD34D; }
 
         .sol-claude-note {
             font-family: var(--mono);
@@ -1580,6 +1588,12 @@
                     <i class="fas fa-microchip"></i>
                     System Status
                 </button>
+                <button class="panel-tab" role="tab" aria-selected="false"
+                        aria-controls="vision-panel" id="vision-tab"
+                        onclick="switchTab('vision')">
+                    <i class="fas fa-eye"></i>
+                    Visual Agent
+                </button>
             </div>
 
             <!-- Tab Content -->
@@ -1743,6 +1757,44 @@ Examples:
                         <div id="sys-processes">
                             <div style="font-family:var(--mono); font-size:0.72rem; color:var(--text-dim);">Loading...</div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- ── VISUAL AGENT TAB ── -->
+                <div class="tab-pane" id="vision-panel" role="tabpanel" aria-labelledby="vision-tab">
+                    <div class="d-flex justify-between align-center mb-md">
+                        <div class="section-label" style="flex:1; margin-bottom:0;">
+                            <i class="fas fa-eye" style="font-size:0.7rem;"></i>
+                            Live Agentic Vision
+                        </div>
+                        <div class="d-flex gap-sm">
+                            <button class="btn-primary-diag" id="startVisionBtn" onclick="startVisionAgent()">
+                                <i class="fas fa-play"></i> Start Agent
+                            </button>
+                            <button class="btn-ghost" id="stopVisionBtn" onclick="stopVisionAgent()" style="display:none; color:var(--crimson); border-color:var(--crimson);">
+                                <i class="fas fa-stop"></i> Stop Agent
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="input-frame mb-sm" data-label="GOAL INSTRUCTION">
+                        <input type="text" id="visionGoal" class="diag-input" style="min-height: 50px; padding: 1.25rem 1rem;" placeholder="e.g. Open Network Settings and run Troubleshooting">
+                    </div>
+
+                    <div class="sys-card-full" style="text-align:center; padding:0;">
+                        <img id="liveScreen" src="" style="width: 100%; border-radius: 4px; display:none;">
+                        <div id="visionWaiting" style="padding: 3rem 1rem; color:var(--text-dim); font-family:var(--mono);">
+                            <i class="fas fa-video-slash mb-sm" style="font-size:2rem; opacity:0.5;"></i><br>
+                            [AGENT OFFLINE]
+                        </div>
+                    </div>
+                    
+                    <div class="section-label mt-md">
+                        <i class="fas fa-terminal" style="font-size:0.7rem;"></i>
+                        Agent Thought Process
+                    </div>
+                    <div class="ai-terminal" id="visionLog" style="height: 150px;">
+                        <div style="color:var(--text-dim); font-style:italic;">// Waiting for agent to start...</div>
                     </div>
                 </div>
 
@@ -2022,6 +2074,8 @@ Examples:
                 srcBadge = `<span class="sol-badge badge-claude"><i class="fas fa-robot" style="font-size:0.55rem;"></i> AI Suggested</span>`;
             else if (src === 'gemini')
                 srcBadge = `<span class="sol-badge badge-gemini"><i class="fas fa-bolt" style="font-size:0.55rem;"></i> AI Enhanced</span>`;
+            else if (src === 'groq')
+                srcBadge = `<span class="sol-badge badge-groq"><i class="fas fa-microchip" style="font-size:0.55rem;"></i> Groq Fast</span>`;
             else
                 srcBadge = `<span class="sol-badge badge-kb"><i class="fas fa-database" style="font-size:0.55rem;"></i> Knowledge Base</span>`;
 
@@ -2029,8 +2083,8 @@ Examples:
                 ? `<span class="sol-badge badge-verified"><i class="fas fa-circle-check" style="font-size:0.55rem;"></i> Claude Verified</span>`
                 : '';
 
-            const cmdClass = src === 'claude' ? 'cmd-claude' : src === 'gemini' ? 'cmd-gemini' : '';
-            const srcClass = src === 'claude' ? 'source-claude' : src === 'gemini' ? 'source-gemini' : 'source-database';
+            const cmdClass = src === 'claude' ? 'cmd-claude' : src === 'gemini' ? 'cmd-gemini' : src === 'groq' ? 'cmd-groq' : '';
+            const srcClass = src === 'claude' ? 'source-claude' : src === 'gemini' ? 'source-gemini' : src === 'groq' ? 'source-groq' : 'source-database';
 
             const cmdSafe  = escapeForSingleQuote(sol.command || '');
             const descSafe = escapeForSingleQuote(sol.description || '');
@@ -2445,6 +2499,77 @@ Examples:
 
     function escapeForSingleQuote(value) {
         return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    // ── Vision Agent ───────────────────────
+    let visionPolling = null;
+    
+    async function startVisionAgent() {
+        const goal = document.getElementById('visionGoal').value.trim();
+        if (!goal) {
+            showNotification('Please enter a goal for the agent', 'warning');
+            return;
+        }
+        try {
+            const res = await fetch('/vision/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ goal })
+            });
+            const data = await res.json();
+            if (data.success) {
+                document.getElementById('startVisionBtn').style.display = 'none';
+                document.getElementById('stopVisionBtn').style.display = 'inline-flex';
+                document.getElementById('visionGoal').disabled = true;
+                if (!visionPolling) visionPolling = setInterval(pollVisionStatus, 1000);
+            } else {
+                showNotification('Failed to start vision agent: ' + (data.error || ''), 'danger');
+            }
+        } catch (e) {
+            showNotification('Error starting agent', 'danger');
+        }
+    }
+
+    async function stopVisionAgent() {
+        try {
+            await fetch('/vision/stop', { method: 'POST' });
+            document.getElementById('startVisionBtn').style.display = 'inline-flex';
+            document.getElementById('stopVisionBtn').style.display = 'none';
+            document.getElementById('visionGoal').disabled = false;
+        } catch (e) {}
+    }
+
+    async function pollVisionStatus() {
+        try {
+            const res = await fetch('/vision/status');
+            const data = await res.json();
+            
+            if (!data.running && document.getElementById('stopVisionBtn').style.display !== 'none') {
+                document.getElementById('startVisionBtn').style.display = 'inline-flex';
+                document.getElementById('stopVisionBtn').style.display = 'none';
+                document.getElementById('visionGoal').disabled = false;
+            }
+
+            if (data.frame) {
+                document.getElementById('liveScreen').src = "data:image/jpeg;base64," + data.frame;
+                document.getElementById('liveScreen').style.display = 'block';
+                document.getElementById('visionWaiting').style.display = 'none';
+            } else {
+                document.getElementById('liveScreen').style.display = 'none';
+                document.getElementById('visionWaiting').style.display = 'block';
+            }
+
+            const logEl = document.getElementById('visionLog');
+            if (data.log && data.log.length > 0) {
+                logEl.innerHTML = data.log.map(l => `<div class="ai-log-entry">${escapeHtml(l)}</div>`).join('');
+                logEl.scrollTop = logEl.scrollHeight;
+            }
+            
+            if (!data.running && visionPolling) {
+                clearInterval(visionPolling);
+                visionPolling = null;
+            }
+        } catch (e) {}
     }
 
     // ── Periodic refreshes ─────────────────

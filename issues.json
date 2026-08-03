@@ -2601,5 +2601,44 @@
         "description": "Restart WMI service which Task Manager uses to enumerate processes."
       }
     ]
+  },
+  {
+    "problem": "advanced system repair / corruption / deep scan",
+    "solutions": [
+      {
+        "command": "sfc /scannow",
+        "description": "Run Microsoft System File Checker to repair corrupted files."
+      },
+      {
+        "command": "DISM /Online /Cleanup-Image /RestoreHealth",
+        "description": "Run Microsoft DISM to repair the Windows component store image."
+      },
+      {
+        "command": "irm christitus.com/win | iex",
+        "description": "Launch Chris Titus WinUtil repository to apply community fixes."
+      }
+    ]
+  },
+  {
+    "problem": "install missing software / updates / drivers",
+    "solutions": [
+      {
+        "command": "winget upgrade --all",
+        "description": "Use Microsoft Winget repository to upgrade all installed applications."
+      },
+      {
+        "command": "irm christitus.com/win | iex",
+        "description": "Launch WinUtil GUI to install recommended system tools and updates."
+      }
+    ]
+  },
+  {
+    "problem": "windows runs slow / debloat system / telemetry",
+    "solutions": [
+      {
+        "command": "irm christitus.com/win | iex",
+        "description": "Open WinUtil to apply debloat tweaks and disable telemetry."
+      }
+    ]
   }
 ]
