@@ -1,21 +1,91 @@
+import os
 import time
 import threading
 import subprocess
 import json
 import logging
-from typing import List
+from typing import List, Dict, Any, Optional
+from vision_core.security.command_policy import CommandPolicy, PolicyCategory
+
+_AUTOPILOT_STOP = threading.Event()
+_PROPOSALS_LOCK = threading.Lock()
+_PROPOSALS: List[Dict[str, Any]] = []
+
+
+def is_dry_run() -> bool:
+    """Check if autopilot is in dry-run mode (defaults to True for security)."""
+    val = os.environ.get("AUTOPILOT_DRY_RUN", "1").strip().lower()
+    return val not in {"0", "false", "no", "off"}
+
+
+def stop_autopilot() -> None:
+    """Signal autopilot loop to stop immediately."""
+    _AUTOPILOT_STOP.set()
+
+
+def reset_autopilot() -> None:
+    """Reset the stop signal."""
+    _AUTOPILOT_STOP.clear()
+
+
+def get_autopilot_proposals() -> List[Dict[str, Any]]:
+    """Retrieve recorded autopilot proposals."""
+    with _PROPOSALS_LOCK:
+        return list(_PROPOSALS)
+
+
+def clear_autopilot_proposals() -> None:
+    """Clear autopilot proposals."""
+    with _PROPOSALS_LOCK:
+        _PROPOSALS.clear()
+
+
+def _log_proposed_action(
+    problem: str,
+    cmd: str,
+    score: float,
+    status: str = "PENDING",
+    evidence: str = "",
+    outcome: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    record = {
+        "timestamp": time.time(),
+        "problem": problem,
+        "command": cmd,
+        "confidence": score,
+        "status": status,
+        "evidence": evidence,
+        "outcome": outcome or {}
+    }
+    with _PROPOSALS_LOCK:
+        _PROPOSALS.append(record)
+    return record
+
+
+def _run_actual_command(cmd: str) -> dict:
+    """Execute command through safe policy gateway."""
+    from app import _run_safe_command
+    return _run_safe_command(cmd)
+
 
 def _show_toast(title: str, message: str) -> None:
+    # Escape single quotes in title and message to prevent PowerShell injection
+    safe_title = title.replace("'", "''")
+    safe_msg = message.replace("'", "''")
     ps_cmd = (
         "Add-Type -AssemblyName System.Windows.Forms; "
         "$notify = New-Object System.Windows.Forms.NotifyIcon; "
         "$notify.Icon = [System.Drawing.SystemIcons]::Information; "
         "$notify.Visible = $true; "
-        f"$notify.ShowBalloonTip(5000, '{title}', '{message}', [System.Windows.Forms.ToolTipIcon]::Info)"
+        f"$notify.ShowBalloonTip(5000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Info)"
     )
-    subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd])
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd], timeout=10)
+    except Exception:
+        pass
 
-def get_recent_errors(minutes=5) -> List[dict]:
+
+def get_recent_errors(minutes: int = 5) -> List[dict]:
     cmd = [
         "powershell", "-NoProfile", "-Command",
         f"Get-WinEvent -FilterHashtable @{{LogName='System'; Level=1,2; StartTime=(Get-Date).AddMinutes(-{minutes})}} -MaxEvents 5 -ErrorAction SilentlyContinue | Select-Object Id, Message | ConvertTo-Json -Compress"
@@ -34,58 +104,142 @@ def get_recent_errors(minutes=5) -> List[dict]:
         pass
     return []
 
-def autopilot_loop():
-    from app import load_issues, _run_safe_command, app
+
+def process_autopilot_iteration(issues=None, errors=None, recently_fixed=None) -> int:
+    """
+    Runs a single autopilot evaluation iteration.
+    Returns the count of actions proposed or evaluated.
+    """
+    from app import load_issues, app
     from ai_engine import find_matches
 
-    # Keep track of recently fixed errors so we don't loop endlessly
+    if issues is None:
+        issues = load_issues()
+    if not issues:
+        return 0
+
+    if errors is None:
+        errors = get_recent_errors(minutes=5)
+    if not errors:
+        return 0
+
+    if recently_fixed is None:
+        recently_fixed = set()
+
+    policy = CommandPolicy()
+    processed_count = 0
+
+    for err in errors:
+        if _AUTOPILOT_STOP.is_set():
+            break
+
+        err_msg = err.get("Message", "")
+        if not err_msg:
+            continue
+
+        err_hash = hash(err_msg)
+        if err_hash in recently_fixed:
+            continue
+
+        # AI Engine threshold matching
+        matches, is_good_match = find_matches(err_msg, issues, top_k=1, threshold=0.75)
+        if not is_good_match or not matches:
+            continue
+
+        best_match = matches[0][0]
+        score = matches[0][1] if len(matches[0]) > 1 else 1.0
+        solutions = best_match.get("solutions", [])
+        if not solutions:
+            continue
+
+        sol = solutions[0]
+        cmd = sol.get("command", "")
+        problem_title = best_match.get("problem", "")
+
+        if not cmd:
+            continue
+
+        processed_count += 1
+
+        # 1. DRY-RUN CHECK
+        if is_dry_run():
+            app.logger.info("AUTOPILOT [DRY-RUN]: Proposed fix for '%s': %s (Confidence: %.2f)", problem_title, cmd, score)
+            _log_proposed_action(
+                problem=problem_title,
+                cmd=cmd,
+                score=score,
+                status="DRY_RUN_PROPOSED",
+                evidence=f"System error: {err_msg[:200]}"
+            )
+            _show_toast("FixMate Autopilot (Dry-Run)", f"Proposed fix (not applied):\n{problem_title}")
+            recently_fixed.add(err_hash)
+            continue
+
+        # 2. NON-DRY RUN: Check deterministic policy
+        decision = policy.evaluate(cmd)
+        if not decision.approved:
+            app.logger.warning("AUTOPILOT: Policy blocked fix '%s': %s", cmd, decision.rejection_reason)
+            _log_proposed_action(
+                problem=problem_title,
+                cmd=cmd,
+                score=score,
+                status="BLOCKED_BY_POLICY",
+                evidence=f"Rejection: {decision.rejection_reason}"
+            )
+            continue
+
+        # 3. SAFETY SEPARATION: Diagnostics (READ_ONLY) vs System Modifications
+        if decision.category != PolicyCategory.READ_ONLY:
+            # System modifications require explicit approval before execution!
+            app.logger.info("AUTOPILOT: Modification requires user approval for '%s': %s", problem_title, cmd)
+            _log_proposed_action(
+                problem=problem_title,
+                cmd=cmd,
+                score=score,
+                status="REQUIRES_USER_APPROVAL",
+                evidence=f"Action ID: {decision.action_id}, Category: {decision.category}"
+            )
+            _show_toast("FixMate Autopilot", f"Repair requires your approval:\n{problem_title}")
+            recently_fixed.add(err_hash)
+            continue
+
+        # 4. READ_ONLY Diagnostics can proceed safely
+        app.logger.info("AUTOPILOT: Executing read-only diagnostic for %s", problem_title)
+        res = _run_actual_command(cmd)
+        outcome_status = "SUCCESS" if res.get("success") else "FAILED"
+        _log_proposed_action(
+            problem=problem_title,
+            cmd=cmd,
+            score=score,
+            status=outcome_status,
+            evidence=f"Exit code: {res.get('return_code')}",
+            outcome=res
+        )
+        if res.get("success"):
+            recently_fixed.add(err_hash)
+            app.logger.info("AUTOPILOT: Diagnostic executed successfully")
+        else:
+            app.logger.error("AUTOPILOT: Diagnostic failed: %s", res.get("error"))
+
+    return processed_count
+
+
+def autopilot_loop():
     recently_fixed = set()
-
-    while True:
+    while not _AUTOPILOT_STOP.is_set():
         try:
-            issues = load_issues()
-            if not issues:
-                time.sleep(60)
-                continue
-
-            errors = get_recent_errors(minutes=5)
-            for err in errors:
-                err_msg = err.get("Message", "")
-                if not err_msg:
-                    continue
-                
-                # Check if we already handled this type of error recently
-                err_hash = hash(err_msg)
-                if err_hash in recently_fixed:
-                    continue
-
-                # Query the AI engine
-                # We use a strict threshold (0.75) to ensure we only apply fixes to issues we are highly confident about
-                matches, is_good_match = find_matches(err_msg, issues, top_k=1, threshold=0.75)
-                if is_good_match and matches:
-                    best_match = matches[0][0]
-                    solutions = best_match.get("solutions", [])
-                    
-                    if not solutions:
-                        continue
-                        
-                    # Execute the first safe solution
-                    sol = solutions[0]
-                    cmd = sol.get("command", "")
-                    if cmd:
-                        app.logger.info("AUTOPILOT: Executing fix for %s", best_match.get('problem'))
-                        res = _run_safe_command(cmd)
-                        if res.get("success"):
-                            recently_fixed.add(err_hash)
-                            app.logger.info("AUTOPILOT: Fix applied successfully")
-                            _show_toast("FixMate Autopilot", f"Silently fixed system issue:\n{best_match.get('problem')}")
-                        else:
-                            app.logger.error("AUTOPILOT: Fix failed: %s", res.get("error"))
-        except Exception as e:
+            process_autopilot_iteration(recently_fixed=recently_fixed)
+        except Exception:
             pass
-        
-        time.sleep(300) # Check every 5 minutes
+
+        # Check every 5 minutes in small sleep chunks to allow immediate stop
+        for _ in range(60):
+            if _AUTOPILOT_STOP.is_set():
+                break
+            time.sleep(5)
+
 
 def start_autopilot():
+    reset_autopilot()
     t = threading.Thread(target=autopilot_loop, daemon=True, name="AutopilotThread")
     t.start()

@@ -1,8 +1,20 @@
 import os
 import threading
 from typing import List, Tuple
+from pathlib import Path
 
 import numpy as np
+
+# Sanitize cache env vars (e.g. if pointing to a disconnected/missing drive like D:\)
+for _var in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "TORCH_HOME", "XDG_CACHE_HOME", "HF_DATASETS_CACHE"):
+    _val = os.environ.get(_var)
+    if _val:
+        try:
+            _drive, _ = os.path.splitdrive(_val)
+            if _drive and not os.path.exists(_drive + "\\"):
+                del os.environ[_var]
+        except Exception:
+            pass
 
 # Keep sentence-transformers on the PyTorch path and reduce noisy TF startup logs.
 os.environ.setdefault("TRANSFORMERS_NO_TF", "1")

@@ -1,0 +1,42 @@
+```mermaid
+graph TD
+    %% User Input
+    U[USER] -->|Natural Language| UI[agent_hud.py / app.py]
+    
+    %% Core Orchestration (Parsing)
+    UI -->|String Input| SP[SemanticParser]
+    SP -->|Structured Intent| DC[DestinationClassifier]
+    
+    %% Diagnostics (Partially Disconnected/Mocked)
+    DC -.->|Target Context| DE[DiagnosticEngine]
+    DE -.->|Static/Mocked Paths| EC[EvidenceCollection]
+    EC -.-> RCA[RootCauseAnalyzer Placeholder]
+    
+    %% Strategy & Execution (The Real Flow)
+    DC -->|Bypass Diagnostics| PS[ProblemSolver]
+    RCA -.->|Ignored| PS
+    
+    PS -->|High-Level Plan| TGB[TaskGraphBuilder]
+    TGB -->|Static DAG| EM[ExecutionManager]
+    
+    %% Execution Layer
+    EM -->|Execute Action| CR[CapabilityRouter]
+    CR -->|Risky Fallback| OS[Windows OS / Shell]
+    CR -->|Blind Clicks| VA[VisionAgent]
+    VA -.->|No Verification| OS
+    
+    %% Verification & State
+    EM -->|Check Exit Code| VE[VerificationEngine]
+    VE -->|Assume Success| UI
+    
+    EM -.->|Stale State| WS[WorldState]
+    
+    %% Legend
+    classDef real fill:#2ecc71,stroke:#333,stroke-width:2px;
+    classDef partial fill:#f39c12,stroke:#333,stroke-width:2px,stroke-dasharray: 5 5;
+    classDef broken fill:#e74c3c,stroke:#333,stroke-width:2px;
+    
+    class UI,SP,DC,PS,TGB,EM real;
+    class DE,EC,VE,CR partial;
+    class RCA,VA,WS broken;
+```

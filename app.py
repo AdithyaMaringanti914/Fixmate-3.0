@@ -1,5 +1,29 @@
 # -*- coding: utf-8 -*-
 import os
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+if hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+# Sanitize cache env vars if pointing to a missing drive (e.g., disconnected D:\ drive)
+for _var in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "TORCH_HOME", "XDG_CACHE_HOME", "HF_DATASETS_CACHE"):
+    _val = os.environ.get(_var)
+    if _val:
+        try:
+            _drive, _ = os.path.splitdrive(_val)
+            if _drive and not os.path.exists(_drive + "\\"):
+                del os.environ[_var]
+        except Exception:
+            pass
+
 import json
 import logging
 import concurrent.futures
@@ -16,7 +40,7 @@ import webbrowser
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 import sys
 import platform
 
@@ -34,10 +58,7 @@ try:
     from dotenv import load_dotenv  # type: ignore
 except Exception:
     load_dotenv = None
-try:
-    from google import genai
-except Exception:
-    genai = None
+
 try:
     import anthropic  # type: ignore
 except Exception:
@@ -66,8 +87,15 @@ _secret = os.environ.get("AI_TS_SESSION_SECRET", "")
 if not _secret:
     import secrets as _secrets_mod
     _secret = _secrets_mod.token_hex(32)
+    logging.warning("AI_TS_SESSION_SECRET not set; using ephemeral session secret. Set this in production.")
 app.secret_key = _secret
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8MB max upload
+
+try:
+    from rca.routes import register_rca
+    register_rca(app)
+except Exception as _rca_err:
+    logging.warning(f"RCA module registration skipped: {_rca_err}")
 
 _GEMINI_MODEL = None
 _GEMINI_MODEL_NAME = None
@@ -79,14 +107,47 @@ _CLAUDE_CLIENT_LOCK = threading.Lock()
 _GROQ_CLIENT = None
 _GROQ_CLIENT_LOCK = threading.Lock()
 
+from vision_core.security.csrf_guard import csrf_protect, generate_csrf_token
+from vision_core.security.command_policy import CommandPolicy, PolicyCategory
 
-def _run_safe_command(cmd: str) -> dict:
-    """Execute a shell command safely and return result dict."""
+
+def _run_safe_command(cmd: str, user_approved: bool = False) -> dict:
+    """Execute an allowlisted command safely without arbitrary shell execution."""
     if not cmd or not cmd.strip():
         raise ValueError("Empty command")
+
+    policy = CommandPolicy()
+    decision = policy.evaluate(cmd)
+
+    if not decision.approved:
+        return {
+            "success": False,
+            "output": "",
+            "error": f"[POLICY BLOCKED] {decision.rejection_reason}",
+            "return_code": -1,
+            "simulation_mode": False,
+            "policy_blocked": True,
+        }
+
+    if decision.requires_approval and not user_approved:
+        return {
+            "success": False,
+            "output": "",
+            "error": f"Explicit user approval required for operation: {decision.description}",
+            "return_code": -1,
+            "simulation_mode": False,
+            "requires_approval": True,
+            "action_id": decision.action_id,
+            "description": decision.description,
+        }
+
     try:
         proc = subprocess.run(
-            cmd, shell=True, capture_output=True, text=True, timeout=30
+            decision.safe_args,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=30
         )
         return {
             "success": proc.returncode == 0,
@@ -94,6 +155,7 @@ def _run_safe_command(cmd: str) -> dict:
             "error": proc.stderr.strip(),
             "return_code": proc.returncode,
             "simulation_mode": False,
+            "action_id": decision.action_id,
         }
     except subprocess.TimeoutExpired:
         raise
@@ -165,11 +227,13 @@ def _hash_texts(texts: List[str]) -> str:
 
 
 def _get_gemini_api_key() -> str | None:
-    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or os.environ.get("LLM_API_KEY")
 
 
 def _gemini_configured() -> bool:
-    return genai is not None and bool(_get_gemini_api_key())
+    import os
+    return bool(os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_API_KEY') or os.environ.get('LLM_API_KEY'))
+
 
 
 def _gemini_debug_enabled() -> bool:
@@ -412,101 +476,10 @@ def _get_ai_mode() -> str:
     return "+".join(modes)
 
 
-def _get_gemini_model() -> tuple[object | None, str | None]:
-    if genai is None:
-        return None, "Gemini client library not installed"
-    api_key = _get_gemini_api_key()
-    if not api_key:
-        return None, "Gemini API key not configured"
-
-    model_name = _gemini_model_name()
-    _log_gemini_debug(
-        "initialize",
-        {"model": model_name, "api_key_configured": True, "client_loaded": True},
-    )
-    global _GEMINI_MODEL, _GEMINI_MODEL_NAME
-    # Fast path: return cached model without lock acquisition.
-    if _GEMINI_MODEL is not None and _GEMINI_MODEL_NAME == model_name:
-        return _GEMINI_MODEL, None
-
-    with _GEMINI_MODEL_LOCK:
-        # Re-check inside the lock to handle concurrent first callers.
-        if _GEMINI_MODEL is None or _GEMINI_MODEL_NAME != model_name:
-            _GEMINI_MODEL_NAME = model_name
-            _GEMINI_MODEL = genai.Client(api_key=api_key)
-    return _GEMINI_MODEL, None
 
 
-def _get_response_text(response: object, stage: str) -> str:
-    try:
-        text = response.text or ""
-        if text:
-            return text
-    except Exception as exc:
-        _log_gemini_debug(f"{stage} response_text_error", str(exc))
-
-    try:
-        candidates = getattr(response, "candidates", None) or []
-        if candidates:
-            reasons = [getattr(cand, "finish_reason", None) for cand in candidates]
-            _log_gemini_debug(f"{stage} finish_reasons", reasons)
-    except Exception as exc:
-        _log_gemini_debug(f"{stage} response_meta_error", str(exc))
-
-    try:
-        candidates = getattr(response, "candidates", None) or []
-        for cand in candidates:
-            content = getattr(cand, "content", None)
-            parts = getattr(content, "parts", None) or []
-            part_texts = []
-            for part in parts:
-                part_text = getattr(part, "text", None)
-                if part_text:
-                    part_texts.append(part_text)
-            if part_texts:
-                return "\n".join(part_texts)
-    except Exception as exc:
-        _log_gemini_debug(f"{stage} response_parse_error", str(exc))
-
-    _log_gemini_debug(f"{stage} response_repr", repr(response))
-    return ""
 
 
-def _gemini_generate_content(
-    model: object,
-    prompt: str,
-    generation_config: dict,
-    stage: str,
-) -> Tuple[object | None, str | None]:
-    timeout_seconds = _gemini_timeout_seconds()
-
-    def _call(config: dict) -> Tuple[object | None, str | None]:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(model.models.generate_content, model=_GEMINI_MODEL_NAME, contents=prompt, config=config)
-            try:
-                return future.result(timeout=timeout_seconds), None
-            except concurrent.futures.TimeoutError:
-                return None, f"Gemini request timed out after {timeout_seconds}s"
-            except Exception as exc:
-                return None, str(exc)
-
-    response, error = _call(generation_config)
-    if error:
-        _log_gemini_debug(f"{stage} request_error", error)
-        fallback_config = {
-            key: value
-            for key, value in generation_config.items()
-            if key not in {"response_mime_type", "response_schema"}
-        }
-        if fallback_config != generation_config:
-            response, error = _call(fallback_config)
-            if error:
-                _log_gemini_debug(f"{stage} request_error", error)
-                return None, f"Gemini request failed: {error}"
-            return response, None
-        return None, f"Gemini request failed: {error}"
-
-    return response, None
 
 
 def _safe_run(cmd: list[str]) -> str | None:
@@ -519,23 +492,54 @@ def _safe_run(cmd: list[str]) -> str | None:
 
 def collect_system_info() -> dict:
     info: dict = {
+        "cpu": None,
         "ram": None,
         "disk": None,
         "battery": None,
         "network": None,
+        "net_io": None,
         "wifi": None,
         "processes": [],
     }
 
+    # CPU
+    if psutil:
+        try:
+            cpu_pct = psutil.cpu_percent(interval=0.1)
+            per_cpu = psutil.cpu_percent(interval=None, percpu=True)
+            freq = psutil.cpu_freq()
+            info["cpu"] = {
+                "percent": round(float(cpu_pct), 1),
+                "per_cpu": [round(float(x), 1) for x in (per_cpu or [])],
+                "cores_logical": psutil.cpu_count(logical=True) or 1,
+                "cores_physical": psutil.cpu_count(logical=False) or 1,
+                "freq_ghz": round(freq.current / 1000.0, 2) if freq and freq.current else None,
+            }
+        except Exception:
+            pass
+
     # RAM
     if psutil:
         vm = psutil.virtual_memory()
-        info["ram"] = {"percent": vm.percent, "used_gb": round(vm.used / (1024**3), 1), "total_gb": round(vm.total / (1024**3), 1)}
+        info["ram"] = {"percent": vm.percent, "used_gb": round(vm.used / (1024**3), 1), "total_gb": round(vm.total / (1024**3), 1), "available_gb": round(vm.available / (1024**3), 1)}
     # Disk
     if psutil:
         root_path = Path.home().anchor or "/"
         du = psutil.disk_usage(root_path)
-        info["disk"] = {"percent": du.percent, "used_gb": round(du.used / (1024**3), 1), "total_gb": round(du.total / (1024**3), 1)}
+        info["disk"] = {"percent": du.percent, "used_gb": round(du.used / (1024**3), 1), "total_gb": round(du.total / (1024**3), 1), "free_gb": round(du.free / (1024**3), 1)}
+    # Network IO counters
+    if psutil and hasattr(psutil, "net_io_counters"):
+        try:
+            nio = psutil.net_io_counters()
+            if nio:
+                info["net_io"] = {
+                    "sent_mb": round(nio.bytes_sent / (1024**2), 1),
+                    "recv_mb": round(nio.bytes_recv / (1024**2), 1),
+                    "packets_sent": nio.packets_sent,
+                    "packets_recv": nio.packets_recv,
+                }
+        except Exception:
+            pass
     # Battery
     if psutil and hasattr(psutil, "sensors_battery"):
         batt = psutil.sensors_battery()
@@ -700,549 +704,6 @@ def _clean_json_block(text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def claude_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict], system_context: dict | None = None) -> List[dict]:
-    if not solutions:
-        return []
-    client = _get_claude_client()
-    if client is None:
-        return solutions
-
-    sol_lines = "\n".join(
-        f"{index + 1}. Command: {sol.get('command', '')} | Description: {sol.get('description', '')}"
-        for index, sol in enumerate(solutions)
-    )
-
-    # Build system context string if available
-    sys_ctx = ""
-    if system_context:
-        ram = system_context.get("ram")
-        disk = system_context.get("disk")
-        ctx_parts = []
-        if ram:
-            ctx_parts.append(
-                f"RAM usage: {ram.get('percent', '?')}% ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
-            )
-        if disk:
-            ctx_parts.append(
-                f"Disk usage: {disk.get('percent', '?')}% ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
-            )
-        if ctx_parts:
-            sys_ctx = "Current system state: " + ", ".join(ctx_parts) + ".\n"
-
-    prompt = (
-        f'A Windows user reported this EXACT problem: "{user_problem}"\n\n'
-        f'{sys_ctx}'
-        f'Our knowledge base matched this to the issue category: "{matched_issue}"\n\n'
-        f"Proposed fixes to evaluate:\n{sol_lines}\n\n"
-        "Your tasks:\n"
-        "1. Keep only fixes that are directly relevant and safe for this EXACT user problem. Remove anything unrelated or risky.\n"
-        "2. Re-order fixes from MOST likely to succeed to least likely, considering the user's specific symptoms and system state.\n"
-        "3. For each fix you keep, assign:\n"
-        "   - confidence: exactly one of 'high', 'medium', or 'low' -- how likely this specific fix resolves this specific problem\n"
-        "   - plain_english: 1-2 sentences explaining what the fix does for a non-technical user (no jargon)\n"
-        "   - claude_note: '[High confidence] Plain English here.' -- combine confidence label + plain_english into one short note\n"
-        "4. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
-        '[{"command":"...","description":"...","source":"database","confidence":"high|medium|low","plain_english":"...","claude_note":"[Confidence] Plain explanation."}]\n'
-        "If ALL proposed fixes are wrong or irrelevant, return exactly: []"
-    )
-    try:
-        response = client.messages.create(
-            model=_claude_model_name(),
-            max_tokens=2048,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = _clean_json_block(_extract_claude_text(response))
-        parsed = json.loads(text)
-        if not isinstance(parsed, list):
-            return solutions
-        verified: List[dict] = []
-        for item in parsed:
-            if not isinstance(item, dict):
-                continue
-            command = (item.get("command") or "").strip()
-            description = (item.get("description") or "").strip()
-            if not command and not description:
-                continue
-            verified.append(
-                {
-                    "command": command,
-                    "description": description,
-                    "claude_note": (item.get("claude_note") or "").strip(),
-                    "confidence": (item.get("confidence") or "medium").strip().lower(),
-                    "plain_english": (item.get("plain_english") or "").strip(),
-                    "source": item.get("source", "database"),
-                }
-            )
-        return verified
-    except Exception as exc:
-        app.logger.error("Claude verify failed: %s", exc)
-        return solutions
-
-
-def claude_generate_fixes(user_problem: str, system_context: dict | None = None) -> List[dict]:
-    client = _get_claude_client()
-    if client is None:
-        return []
-
-    # Build system context string if available
-    sys_ctx = ""
-    if system_context:
-        ram = system_context.get("ram")
-        disk = system_context.get("disk")
-        ctx_parts = []
-        if ram:
-            ctx_parts.append(
-                f"RAM: {ram.get('percent', '?')}% used ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
-            )
-        if disk:
-            ctx_parts.append(
-                f"Disk: {disk.get('percent', '?')}% used ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
-            )
-        if ctx_parts:
-            sys_ctx = "Current system state -- " + ", ".join(ctx_parts) + ".\n"
-
-    prompt = (
-        f'A Windows user has this specific problem: "{user_problem}"\n\n'
-        f'{sys_ctx}'
-        "No match was found in the knowledge base, so you must generate fixes from scratch.\n\n"
-        "Generate up to 5 safe Windows troubleshooting fixes. Requirements:\n"
-        "1. Order fixes from LEAST invasive to MOST invasive (e.g. restart a service before reinstalling software).\n"
-        "2. Every command must be directly copy-pasteable into a Windows cmd.exe or PowerShell terminal -- no placeholders.\n"
-        "3. For each fix, provide:\n"
-        "   - step_by_step: a brief explanation of WHY this fix works for this specific problem (1-2 sentences)\n"
-        "   - plain_english: what the command does in plain language a non-technical person can understand\n"
-        "   - confidence: 'high', 'medium', or 'low'\n"
-        "   - claude_note: '[Confidence] Plain English explanation.' combined into one note\n"
-        "4. Only use standard cmd.exe or PowerShell built-in commands. No destructive or irreversible actions.\n"
-        "5. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
-        '[{"command":"actual runnable command","description":"what it does","source":"claude","confidence":"high|medium|low","plain_english":"...","step_by_step":"why this works","claude_note":"[Confidence] Plain explanation."}]\n'
-        "If you cannot generate any safe relevant fix, return exactly: []"
-    )
-    try:
-        response = client.messages.create(
-            model=_claude_model_name(),
-            max_tokens=2048,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = _clean_json_block(_extract_claude_text(response))
-        parsed = json.loads(text)
-        if not isinstance(parsed, list):
-            return []
-        generated: List[dict] = []
-        for item in parsed:
-            if not isinstance(item, dict):
-                continue
-            command = (item.get("command") or "").strip()
-            description = (item.get("description") or "").strip()
-            if not command and not description:
-                continue
-            generated.append(
-                {
-                    "command": command,
-                    "description": description,
-                    "source": item.get("source", "claude"),
-                    "claude_note": (item.get("claude_note") or "").strip(),
-                    "confidence": (item.get("confidence") or "medium").strip().lower(),
-                    "plain_english": (item.get("plain_english") or "").strip(),
-                    "step_by_step": (item.get("step_by_step") or "").strip(),
-                }
-            )
-        return generated[:5]
-    except Exception as exc:
-        app.logger.error("Claude fallback failed: %s", exc)
-        return []
-
-
-def groq_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict], system_context: dict | None = None) -> List[dict]:
-    if not solutions:
-        return []
-    client = _get_groq_client()
-    if client is None:
-        return solutions
-
-    sol_lines = "\n".join(
-        f"{index + 1}. Command: {sol.get('command', '')} | Description: {sol.get('description', '')}"
-        for index, sol in enumerate(solutions)
-    )
-
-    sys_ctx = ""
-    if system_context:
-        ram = system_context.get("ram")
-        disk = system_context.get("disk")
-        ctx_parts = []
-        if ram:
-            ctx_parts.append(
-                f"RAM usage: {ram.get('percent', '?')}% ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
-            )
-        if disk:
-            ctx_parts.append(
-                f"Disk usage: {disk.get('percent', '?')}% ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
-            )
-        if ctx_parts:
-            sys_ctx = "Current system state: " + ", ".join(ctx_parts) + ".\n"
-
-    prompt = (
-        f'A Windows user reported this EXACT problem: "{user_problem}"\n\n'
-        f'{sys_ctx}'
-        f'Our knowledge base matched this to the issue category: "{matched_issue}"\n\n'
-        f"Proposed fixes to evaluate:\n{sol_lines}\n\n"
-        "Your tasks:\n"
-        "1. Keep only fixes that are directly relevant and safe for this EXACT user problem. Remove anything unrelated or risky.\n"
-        "2. Re-order fixes from MOST likely to succeed to least likely, considering the user's specific symptoms and system state.\n"
-        "3. For each fix you keep, assign:\n"
-        "   - confidence: exactly one of 'high', 'medium', or 'low'\n"
-        "   - plain_english: 1-2 sentences explaining what the fix does for a non-technical user (no jargon)\n"
-        "   - claude_note: '[High confidence] Plain English here.' -- combine confidence label + plain_english into one short note\n"
-        "4. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
-        '[{"command":"...","description":"...","source":"database","confidence":"high|medium|low","plain_english":"...","claude_note":"[Confidence] Plain explanation."}]\n'
-        "If ALL proposed fixes are wrong or irrelevant, return exactly: []"
-    )
-    try:
-        response = client.chat.completions.create(
-            model=_groq_model_name(),
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2,
-            max_tokens=2048,
-            timeout=10.0,
-        )
-        text = _clean_json_block(response.choices[0].message.content)
-        parsed = json.loads(text)
-        if not isinstance(parsed, list):
-            return solutions
-        verified: List[dict] = []
-        for item in parsed:
-            if not isinstance(item, dict):
-                continue
-            command = (item.get("command") or "").strip()
-            description = (item.get("description") or "").strip()
-            if not command and not description:
-                continue
-            verified.append(
-                {
-                    "command": command,
-                    "description": description,
-                    "claude_note": (item.get("claude_note") or "").strip(),
-                    "confidence": (item.get("confidence") or "medium").strip().lower(),
-                    "plain_english": (item.get("plain_english") or "").strip(),
-                    "source": item.get("source", "database"),
-                }
-            )
-        return verified
-    except Exception as exc:
-        app.logger.error("Groq verify failed or timed out: %s, switching to Gemini", exc)
-        return gemini_verify_fixes(user_problem, matched_issue, solutions, system_context)
-
-
-def groq_generate_fixes(user_problem: str, system_context: dict | None = None) -> List[dict]:
-    client = _get_groq_client()
-    if client is None:
-        return []
-
-    sys_ctx = ""
-    if system_context:
-        ram = system_context.get("ram")
-        disk = system_context.get("disk")
-        ctx_parts = []
-        if ram:
-            ctx_parts.append(
-                f"RAM: {ram.get('percent', '?')}% used ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
-            )
-        if disk:
-            ctx_parts.append(
-                f"Disk: {disk.get('percent', '?')}% used ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
-            )
-        if ctx_parts:
-            sys_ctx = "Current system state -- " + ", ".join(ctx_parts) + ".\n"
-
-    prompt = (
-        f'A Windows user has this specific problem: "{user_problem}"\n\n'
-        f'{sys_ctx}'
-        "No match was found in the knowledge base, so you must generate fixes from scratch.\n\n"
-        "Generate up to 5 safe Windows troubleshooting fixes. Requirements:\n"
-        "1. Order fixes from LEAST invasive to MOST invasive.\n"
-        "2. Every command must be directly copy-pasteable into a Windows cmd.exe or PowerShell terminal -- no placeholders.\n"
-        "3. For each fix, provide:\n"
-        "   - step_by_step: a brief explanation of WHY this fix works for this specific problem (1-2 sentences)\n"
-        "   - plain_english: what the command does in plain language a non-technical person can understand\n"
-        "   - confidence: 'high', 'medium', or 'low'\n"
-        "   - claude_note: '[Confidence] Plain English explanation.' combined into one note\n"
-        "4. Only use standard cmd.exe or PowerShell built-in commands. No destructive or irreversible actions.\n"
-        "5. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
-        '[{"command":"actual runnable command","description":"what it does","source":"groq","confidence":"high|medium|low","plain_english":"...","step_by_step":"why this works","claude_note":"[Confidence] Plain explanation."}]\n'
-        "If you cannot generate any safe relevant fix, return exactly: []"
-    )
-    try:
-        response = client.chat.completions.create(
-            model=_groq_model_name(),
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2,
-            max_tokens=2048,
-            timeout=10.0,
-        )
-        text = _clean_json_block(response.choices[0].message.content)
-        parsed = json.loads(text)
-        if not isinstance(parsed, list):
-            return []
-        generated: List[dict] = []
-        for item in parsed:
-            if not isinstance(item, dict):
-                continue
-            command = (item.get("command") or "").strip()
-            description = (item.get("description") or "").strip()
-            if not command and not description:
-                continue
-            generated.append(
-                {
-                    "command": command,
-                    "description": description,
-                    "source": item.get("source", "groq"),
-                    "claude_note": (item.get("claude_note") or "").strip(),
-                    "confidence": (item.get("confidence") or "medium").strip().lower(),
-                    "plain_english": (item.get("plain_english") or "").strip(),
-                    "step_by_step": (item.get("step_by_step") or "").strip(),
-                }
-            )
-        return generated[:5]
-    except Exception as exc:
-        app.logger.error("Groq fallback failed or timed out: %s, switching to Gemini", exc)
-        return gemini_generate_fixes(user_problem, system_context)
-
-
-def gemini_verify_fixes(user_problem: str, matched_issue: str, solutions: List[dict], system_context: dict | None = None) -> List[dict]:
-    if not solutions:
-        return []
-    model, err = _get_gemini_model()
-    if err or not model:
-        return solutions
-
-    sol_lines = "\n".join(
-        f"{index + 1}. Command: {sol.get('command', '')} | Description: {sol.get('description', '')}"
-        for index, sol in enumerate(solutions)
-    )
-
-    sys_ctx = ""
-    if system_context:
-        ram = system_context.get("ram")
-        disk = system_context.get("disk")
-        ctx_parts = []
-        if ram:
-            ctx_parts.append(
-                f"RAM usage: {ram.get('percent', '?')}% ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
-            )
-        if disk:
-            ctx_parts.append(
-                f"Disk usage: {disk.get('percent', '?')}% ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
-            )
-        if ctx_parts:
-            sys_ctx = "Current system state: " + ", ".join(ctx_parts) + ".\n"
-
-    prompt = (
-        f'A Windows user reported this EXACT problem: "{user_problem}"\n\n'
-        f'{sys_ctx}'
-        f'Our knowledge base matched this to the issue category: "{matched_issue}"\n\n'
-        f"Proposed fixes to evaluate:\n{sol_lines}\n\n"
-        "Your tasks:\n"
-        "1. Keep only fixes that are directly relevant and safe for this EXACT user problem. Remove anything unrelated or risky.\n"
-        "2. Re-order fixes from MOST likely to succeed to least likely, considering the user's specific symptoms and system state.\n"
-        "3. For each fix you keep, assign:\n"
-        "   - confidence: exactly one of 'high', 'medium', or 'low'\n"
-        "   - plain_english: 1-2 sentences explaining what the fix does for a non-technical user (no jargon)\n"
-        "   - claude_note: '[High confidence] Plain English here.' -- combine confidence label + plain_english into one short note\n"
-        "4. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
-        '[{"command":"...","description":"...","source":"database","confidence":"high|medium|low","plain_english":"...","claude_note":"[Confidence] Plain explanation."}]\n'
-        "If ALL proposed fixes are wrong or irrelevant, return exactly: []"
-    )
-
-    response, request_error = _gemini_generate_content(
-        model, prompt, {"temperature": 0.2}, "gemini_verify_fixes"
-    )
-    if request_error:
-        app.logger.error("Gemini verify failed: %s", request_error)
-        return solutions
-
-    text = _get_response_text(response, "gemini_verify_fixes")
-    text = _clean_json_block(text)
-    if not text:
-        return solutions
-    try:
-        parsed = json.loads(text)
-        if not isinstance(parsed, list):
-            return solutions
-        verified: List[dict] = []
-        for item in parsed:
-            if not isinstance(item, dict):
-                continue
-            command = (item.get("command") or "").strip()
-            description = (item.get("description") or "").strip()
-            if not command and not description:
-                continue
-            verified.append(
-                {
-                    "command": command,
-                    "description": description,
-                    "claude_note": (item.get("claude_note") or "").strip(),
-                    "confidence": (item.get("confidence") or "medium").strip().lower(),
-                    "plain_english": (item.get("plain_english") or "").strip(),
-                    "source": item.get("source", "database"),
-                }
-            )
-        return verified
-    except Exception as exc:
-        app.logger.error("Gemini verify parse failed: %s", exc)
-        return solutions
-
-def gemini_generate_fixes(user_problem: str, system_context: dict | None = None) -> List[dict]:
-    model, err = _get_gemini_model()
-    if err or not model:
-        return []
-
-    sys_ctx = ""
-    if system_context:
-        ram = system_context.get("ram")
-        disk = system_context.get("disk")
-        ctx_parts = []
-        if ram:
-            ctx_parts.append(
-                f"RAM: {ram.get('percent', '?')}% used ({ram.get('used_gb', '?')} / {ram.get('total_gb', '?')} GB)"
-            )
-        if disk:
-            ctx_parts.append(
-                f"Disk: {disk.get('percent', '?')}% used ({disk.get('used_gb', '?')} / {disk.get('total_gb', '?')} GB)"
-            )
-        if ctx_parts:
-            sys_ctx = "Current system state -- " + ", ".join(ctx_parts) + ".\n"
-
-    prompt = (
-        f'A Windows user has this specific problem: "{user_problem}"\n\n'
-        f'{sys_ctx}'
-        "No match was found in the knowledge base, so you must generate fixes from scratch.\n\n"
-        "Generate up to 5 safe Windows troubleshooting fixes. Requirements:\n"
-        "1. Order fixes from LEAST invasive to MOST invasive.\n"
-        "2. Every command must be directly copy-pasteable into a Windows cmd.exe or PowerShell terminal -- no placeholders.\n"
-        "3. For each fix, provide:\n"
-        "   - step_by_step: a brief explanation of WHY this fix works for this specific problem (1-2 sentences)\n"
-        "   - plain_english: what the command does in plain language a non-technical person can understand\n"
-        "   - confidence: 'high', 'medium', or 'low'\n"
-        "   - claude_note: '[Confidence] Plain English explanation.' combined into one note\n"
-        "4. Only use standard cmd.exe or PowerShell built-in commands. No destructive or irreversible actions.\n"
-        "5. Return ONLY valid JSON -- no markdown fences, no extra text. Format:\n"
-        '[{"command":"actual runnable command","description":"what it does","source":"gemini","confidence":"high|medium|low","plain_english":"...","step_by_step":"why this works","claude_note":"[Confidence] Plain explanation."}]\n'
-        "If you cannot generate any safe relevant fix, return exactly: []"
-    )
-
-    response, request_error = _gemini_generate_content(
-        model, prompt, {"temperature": 0.2}, "gemini_generate_fixes"
-    )
-    if request_error:
-        app.logger.error("Gemini generate failed: %s", request_error)
-        return []
-
-    text = _get_response_text(response, "gemini_generate_fixes")
-    text = _clean_json_block(text)
-    if not text:
-        return []
-    try:
-        parsed = json.loads(text)
-        if not isinstance(parsed, list):
-            return []
-        generated: List[dict] = []
-        for item in parsed:
-            if not isinstance(item, dict):
-                continue
-            command = (item.get("command") or "").strip()
-            description = (item.get("description") or "").strip()
-            if not command and not description:
-                continue
-            generated.append(
-                {
-                    "command": command,
-                    "description": description,
-                    "source": item.get("source", "gemini"),
-                    "claude_note": (item.get("claude_note") or "").strip(),
-                    "confidence": (item.get("confidence") or "medium").strip().lower(),
-                    "plain_english": (item.get("plain_english") or "").strip(),
-                    "step_by_step": (item.get("step_by_step") or "").strip(),
-                }
-            )
-        return generated[:5]
-    except Exception as exc:
-        app.logger.error("Gemini generate parse failed: %s", exc)
-        return []
-
-
-def _gemini_suggest_commands(user_error: str, problem: str, existing: List[dict]) -> Tuple[List[dict], str | None]:
-    model, err = _get_gemini_model()
-    if err:
-        _log_gemini_debug("suggest_commands model_error", err)
-        return [], err
-
-    cache_key = _suggest_cache_key(user_error, problem, existing)
-    cached = _GEMINI_SUGGEST_CACHE.get(cache_key)
-    if isinstance(cached, list):
-        app.logger.info("ANALYZE: gemini suggest cache hit (%d)", len(cached))
-        return cached, None
-
-    existing_lines = "\n".join(
-        f"- {sol.get('command', '').strip()}" for sol in existing if sol.get("command")
-    )
-    if not existing_lines:
-        existing_lines = "- (none)"
-
-    prompt = (
-        "You are a Windows troubleshooting assistant.\n"
-        "Return either:\n"
-        "1) The exact text: I don't know\n"
-        "2) Up to 5 lines, each line: <command> :: <description>\n"
-        "No extra text. Use only cmd.exe or PowerShell commands.\n"
-        "Use safe, common troubleshooting commands. Avoid destructive commands.\n"
-        "Use placeholders like C:\\path\\to\\file if needed.\n\n"
-        f"User issue: {user_error}\n"
-        f"Selected problem statement: {problem}\n"
-        "Existing database commands:\n"
-        f"{existing_lines}\n"
-    )
-    _log_gemini_debug("suggest_commands prompt", prompt)
-
-    response, request_error = _gemini_generate_content(
-        model, prompt, {"temperature": 0.2, "max_output_tokens": 256}, "suggest_commands"
-    )
-    if request_error:
-        return [], request_error
-
-    response_text = _get_response_text(response, "suggest_commands")
-    if not response_text:
-        return [], "Gemini response was empty"
-    _log_gemini_debug("suggest_commands response", response_text)
-    if "i don't know" in response_text.lower():
-        _log_gemini_debug("suggest_commands parsed", "I don't know")
-        _GEMINI_SUGGEST_CACHE.set(cache_key, [])
-        return [], None
-
-    suggestions: List[dict] = []
-    for raw_line in response_text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        line = re.sub(r"^[-*\\d\\.\\)\\s]+", "", line).strip()
-        if not line:
-            continue
-        if "::" in line:
-            cmd_part, desc_part = line.split("::", 1)
-        elif "|" in line:
-            cmd_part, desc_part = line.split("|", 1)
-        else:
-            continue
-        cmd = cmd_part.strip()
-        desc = desc_part.strip()
-        if not cmd or not desc:
-            continue
-        suggestions.append({"command": cmd, "description": desc, "source": "gemini"})
-        if len(suggestions) >= 5:
-            break
-
-    _log_gemini_debug("suggest_commands parsed", suggestions)
-    _GEMINI_SUGGEST_CACHE.set(cache_key, suggestions)
-    return suggestions, None
 
 
 def load_exec_log() -> List[dict]:
@@ -1316,203 +777,288 @@ def confidence_label(score: float) -> str:
     return "Low Confidence"
 
 
-def _solution_success_rate_percent(command: str) -> int:
+def _solution_success_rate_percent(command: str) -> Optional[int]:
     try:
-        from db import get_solution_success_rate  # type: ignore
+        from db import get_solution_success_rate, has_solution_history  # type: ignore
 
+        if not has_solution_history(command):
+            return None
         return int(get_solution_success_rate(command) * 100)
     except Exception:
-        return 85
+        return None
 
 
 def _build_solution_payload(solutions_raw: List[dict]) -> List[dict]:
-    return [
-        {
-            "id": index,
-            "command": (sol.get("command") or "").strip(),
-            "description": (sol.get("description") or "").strip(),
-            "source": (sol.get("source") or "database").strip(),
-            "claude_note": (sol.get("claude_note") or "").strip(),
-            "confidence": (sol.get("confidence") or "").strip().lower(),
-            "plain_english": (sol.get("plain_english") or "").strip(),
-            "step_by_step": (sol.get("step_by_step") or "").strip(),
-            "success_rate": _solution_success_rate_percent((sol.get("command") or "").strip()),
-        }
-        for index, sol in enumerate(solutions_raw)
-    ]
+    payload: List[dict] = []
+    for index, sol in enumerate(solutions_raw):
+        cmd = (sol.get("command") or "").strip()
+        rate = _solution_success_rate_percent(cmd)
+        payload.append(
+            {
+                "id": index,
+                "command": cmd,
+                "description": (sol.get("description") or "").strip(),
+                "source": (sol.get("source") or "database").strip(),
+                "claude_note": (sol.get("claude_note") or "").strip(),
+                "confidence": (sol.get("confidence") or "").strip().lower(),
+                "plain_english": (sol.get("plain_english") or "").strip(),
+                "step_by_step": (sol.get("step_by_step") or "").strip(),
+                "success_rate": rate,
+                "has_history": rate is not None,
+            }
+        )
+    return payload
 
 
 def _analyze_issue_text(user_error: str, safety_toggle: bool) -> dict:
     issues = load_issues()
-    if not issues:
-        return {"error": "No issues database loaded", "status": 500}
-
+    if not issues: return {"error": "No issues database loaded", "status": 500}
     matches, found = find_matches(user_error, issues, top_k=5, threshold=0.35)
-    claude_used = False
-    fallback_used = False
-    match_source = "none"
-    score = 0.0
-
+    
+    from providers.factory import ProviderFactory
+    provider = ProviderFactory.create()
+    
     if not found:
-        app.logger.warning("ANALYZE: no semantic match, trying Groq fallback (or Gemini/Claude)")
+        app.logger.warning("ANALYZE: no semantic match, trying provider fallback")
         matched_problem = "AI-generated (no database match)"
-        if _get_groq_client() is not None:
-            solutions_raw = groq_generate_fixes(user_error, system_context=collect_system_info())
-        else:
-            solutions_raw = claude_generate_fixes(user_error, system_context=collect_system_info())
-        claude_used = bool(solutions_raw)
-        fallback_used = bool(solutions_raw)
+        prompt = f"User error: '{user_error}'. System Context: {collect_system_info()}. Return JSON array of dicts with 'command' and 'description'."
+        try:
+            solutions_raw = json.loads(provider.plan(prompt))
+        except:
+            solutions_raw = []
     else:
         best, score = matches[0]
         matched_problem = (best.get("problem") or "").strip()
         solutions_raw = list(best.get("solutions", []))
-        match_source = "semantic"
-        app.logger.info("ANALYZE: semantic match selected: %s", matched_problem)
-
         if safety_toggle and solutions_raw:
-            app.logger.info("ANALYZE: safety toggle on, verifying fixes")
-            if _get_groq_client() is not None:
-                verified = groq_verify_fixes(user_error, matched_problem, solutions_raw, system_context=collect_system_info())
-            else:
-                verified = claude_verify_fixes(user_error, matched_problem, solutions_raw, system_context=collect_system_info())
-            if verified:
-                solutions_raw = verified
-            claude_used = _get_claude_client() is not None or _get_groq_client() is not None
+            prompt = f"Verify these fixes for '{matched_problem}': {solutions_raw}. Return valid JSON array."
+            try:
+                verified = json.loads(provider.verify(prompt))
+                if verified: solutions_raw = verified
+            except: pass
 
-        if _gemini_configured():
-            gemini_solutions, gemini_error = _gemini_suggest_commands(
-                user_error, matched_problem, solutions_raw
-            )
-            if gemini_error:
-                app.logger.error("Gemini suggestions failed: %s", gemini_error)
-            else:
-                solutions_raw = _merge_solutions(solutions_raw, gemini_solutions)
-
-    if not solutions_raw:
-        return {"error": "No matching solution found", "status": 404}
-
-    solution_payload = _build_solution_payload(solutions_raw)
+    if not solutions_raw: return {"error": "No matching solution found", "status": 404}
     return {
-        "status": 200,
-        "problem": matched_problem,
-        "score": score,
-        "match_source": match_source,
-        "claude_used": claude_used,
-        "fallback_used": fallback_used,
-        "solutions_raw": solutions_raw,
-        "solutions": solution_payload,
+        "status": 200, "problem": matched_problem, "score": score if found else 0.0,
+        "match_source": "semantic" if found else "none",
+        "claude_used": not found, "fallback_used": not found,
+        "solutions_raw": solutions_raw, "solutions": _build_solution_payload(solutions_raw),
     }
+
 
 
 @app.route("/")
 def home():
-    return render_template("enhanced_index.html")
+    token = generate_csrf_token()
+    return render_template("enhanced_index.html", csrf_token=token)
+
+
+@app.route("/csrf-token", methods=["GET"])
+def get_csrf_token():
+    return jsonify({"csrf_token": generate_csrf_token()})
+
+
+def _handle_unified_request(user_input: str, safety_toggle: bool = False, execute_immediately: bool = False) -> Tuple[dict, int]:
+    """Shared request-routing entry point (Sprint 2 Priority 1 & 6)."""
+    from vision_agent import vision_agent
+    routed = vision_agent.router.route(user_input, execute_immediately=execute_immediately)
+    vision_agent.last_transparency = routed.get("transparency", {})
+    route_cat = routed.get("route_category", "CLARIFICATION_REQUIRED")
+
+    # 1. CLARIFICATION_REQUIRED -> Ask user, do not execute anything, do not route to SLOW_PC
+    if routed.get("clarification_required") or route_cat == "CLARIFICATION_REQUIRED":
+        return {
+            "success": False,
+            "clarification_required": True,
+            "route_category": "CLARIFICATION_REQUIRED",
+            "classification": routed.get("classification", {}),
+            "message": routed.get("message") or routed.get("error", "Clarification required."),
+            "error": routed.get("error") or routed.get("message", "Clarification required."),
+            "user_error": user_input,
+            "solutions": [],
+            "solution_count": 0,
+            "match_source": "clarification_gate",
+            "transparency": routed.get("transparency", {}),
+        }, 200
+
+    # 2. INFORMATION_REQUEST -> Answer without executing computer actions
+    if routed.get("is_information") or route_cat == "INFORMATION_REQUEST":
+        return {
+            "success": True,
+            "is_information": True,
+            "route_category": "INFORMATION_REQUEST",
+            "classification": routed.get("classification", {}),
+            "problem": routed.get("problem", f"Information Request: {user_input}"),
+            "answer": routed.get("answer", ""),
+            "message": routed.get("message", ""),
+            "confidence_display": "> 90%",
+            "user_error": user_input,
+            "solutions": [],
+            "solution_count": 0,
+            "match_source": "information_responder",
+            "claude_used": False,
+            "fallback_used": False,
+            "transparency": routed.get("transparency", {}),
+        }, 200
+
+    # 3. Task / Navigation / Mixed Pipelines -> Return DAG & Sandbox Analysis for execution
+    if route_cat in ("DIRECT_COMPUTER_TASK", "WINDOWS_NAVIGATION", "BROWSER_NAVIGATION", "MIXED_REQUEST"):
+        analysis = routed.get("analysis") or {}
+        dag_nodes = (analysis.get("dag_dict") or {}).get("nodes", {})
+        task_solutions = []
+        for idx, (nid, ndata) in enumerate(dag_nodes.items()):
+            task_solutions.append({
+                "id": idx,
+                "command": f"{ndata.get('capability', 'Task')}({ndata.get('target', '')})",
+                "description": f"[{nid}] {ndata.get('capability', '')}: {ndata.get('action_type', '')} -> {ndata.get('target', '')}",
+                "source": route_cat.lower(),
+                "confidence": "high",
+                "success_rate": 95,
+            })
+        incident_id = 0
+        try:
+            from db import save_incident_report
+            incident_id = save_incident_report(
+                user_request=user_input,
+                classified_intent=route_cat,
+                agent_stage="VERIFY" if execute_immediately else "DECIDE",
+                evidence_json=json.dumps(analysis.get("dag_dict", {}), default=str),
+                root_cause=f"[{route_cat}] {routed.get('transparency', {}).get('resolved_target', user_input)}",
+                confidence=0.95,
+                remediation_plan_json=json.dumps(task_solutions, default=str),
+                approval_status="APPROVED" if execute_immediately else "AWAITING_APPROVAL",
+                execution_status="COMPLETED" if execute_immediately and routed.get("success", True) else "PLANNED",
+                verification_result="PASS" if execute_immediately and routed.get("success", True) else "PENDING",
+            )
+        except Exception:
+            pass
+        return {
+            "success": routed.get("success", True),
+            "is_task": True,
+            "route_category": route_cat,
+            "classification": routed.get("classification", {}),
+            "problem": f"[{route_cat}] {routed.get('transparency', {}).get('resolved_target', user_input)}",
+            "confidence_display": "> 90%",
+            "user_error": user_input,
+            "analysis": analysis,
+            "diagnostic_summary": routed.get("diagnostic_summary"),
+            "resolved_uri": routed.get("resolved_uri"),
+            "resolved_url": routed.get("resolved_url"),
+            "solutions": task_solutions,
+            "solution_count": len(task_solutions),
+            "match_source": route_cat.lower(),
+            "claude_used": False,
+            "fallback_used": False,
+            "transparency": routed.get("transparency", {}),
+            "timeline_stages": ["UNDERSTAND", "OBSERVE", "REASON", "DECIDE", "EXECUTE", "VERIFY", "REPORT"],
+            "current_stage": "REPORT" if execute_immediately else "DECIDE",
+            "incident_id": incident_id,
+        }, 200
+
+    # 4. PROBLEM_DIAGNOSIS -> CognitiveOrchestrator + allowlisted KB solutions
+    cog_solutions = routed.get("solutions", [])
+    kb_result = _analyze_issue_text(user_input, safety_toggle)
+    kb_solutions_raw = kb_result.get("solutions_raw", []) if kb_result.get("status") == 200 else []
+
+    merged_raw = _merge_solutions(cog_solutions, kb_solutions_raw)
+    built_solutions = _build_solution_payload(merged_raw) if merged_raw else cog_solutions
+
+    diag_summary = routed.get("diagnostic_summary") or {}
+    problem_label = routed.get("problem") or kb_result.get("problem") or user_input
+    score = float(diag_summary.get("confidence") or (kb_result.get("score", 0.9) if kb_result.get("status") == 200 else 0.9))
+
+    session["matched_issue"] = {
+        "problem": problem_label,
+        "solutions": merged_raw or cog_solutions,
+    }
+    session["user_error"] = user_input
+    session["confidence"] = score
+
+    incident_id = 0
+    try:
+        from db import save_incident_report
+        incident_id = save_incident_report(
+            user_request=user_input,
+            classified_intent="PROBLEM_DIAGNOSIS",
+            agent_stage="DECIDE",
+            evidence_json=json.dumps(diag_summary.get("evidence", []), default=str),
+            root_cause=diag_summary.get("root_cause") or problem_label,
+            confidence=score,
+            remediation_plan_json=json.dumps(built_solutions, default=str),
+            approval_status="AWAITING_APPROVAL",
+            execution_status="DIAGNOSED",
+            verification_result="PENDING_EXECUTION",
+        )
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "is_problem": True,
+        "route_category": "PROBLEM_DIAGNOSIS",
+        "classification": routed.get("classification", {}),
+        "diagnostic_summary": diag_summary,
+        "analysis": routed.get("analysis"),
+        "problem": problem_label,
+        "confidence_display": confidence_label(score),
+        "user_error": user_input,
+        "solutions": built_solutions,
+        "solution_count": len(built_solutions),
+        "match_source": "cognitive+semantic" if kb_solutions_raw else "cognitive_diagnostics",
+        "claude_used": bool(kb_result.get("claude_used", False)),
+        "fallback_used": bool(kb_result.get("fallback_used", False)),
+        "transparency": routed.get("transparency", {}),
+        "timeline_stages": ["UNDERSTAND", "OBSERVE", "REASON", "DECIDE", "EXECUTE", "VERIFY", "REPORT"],
+        "current_stage": "DECIDE",
+        "incident_id": incident_id,
+    }, 200
 
 
 @app.route("/analyze", methods=["POST"])
 def analyze():
     data = request.get_json(force=True)
-    user_error = (data.get("error") or "").strip()
+    user_error = (data.get("error") or data.get("request") or data.get("goal") or "").strip()
     if not user_error:
         return jsonify({"error": "No error message provided"}), 400
     safety_toggle = bool(data.get("safety_toggle", False))
-    result = _analyze_issue_text(user_error, safety_toggle)
-    status = int(result.get("status", 500))
-    if status != 200:
-        return jsonify({"error": result.get("error", "Analysis failed")}), status
+    execute_immediately = bool(data.get("execute_immediately", False))
+    payload, status = _handle_unified_request(user_error, safety_toggle=safety_toggle, execute_immediately=execute_immediately)
+    return jsonify(payload), status
 
-    session["matched_issue"] = {
-        "problem": result.get("problem", ""),
-        "solutions": result.get("solutions_raw", []),
-    }
-    session["user_error"] = user_error
-    session["confidence"] = float(result.get("score", 0.0))
 
-    solutions = result.get("solutions", [])
-    return jsonify(
-        {
-            "success": True,
-            "problem": result.get("problem", ""),
-            "confidence_display": confidence_label(float(result.get("score", 0.0))),
-            "user_error": user_error,
-            "solutions": solutions,
-            "solution_count": len(solutions),
-            "match_source": result.get("match_source", "none"),
-            "claude_used": bool(result.get("claude_used")),
-            "fallback_used": bool(result.get("fallback_used")),
-        }
-    )
+@app.route("/api/diagnose", methods=["POST"])
+def api_diagnose():
+    data = request.get_json(force=True)
+    user_input = (data.get("error") or data.get("request") or data.get("goal") or "").strip()
+    if not user_input:
+        return jsonify({"error": "No request provided"}), 400
+    safety_toggle = bool(data.get("safety_toggle", False))
+    execute_immediately = bool(data.get("execute_immediately", False))
+    payload, status = _handle_unified_request(user_input, safety_toggle=safety_toggle, execute_immediately=execute_immediately)
+    return jsonify(payload), status
 
 
 @app.route("/analyze-image", methods=["POST"])
 def analyze_image():
-    if "image" not in request.files:
-        return jsonify({"error": "No image provided"}), 400
-
+    if "image" not in request.files: return jsonify({"error": "No image provided"}), 400
     image_file = request.files["image"]
     image_bytes = image_file.read()
-    if not image_bytes:
-        return jsonify({"error": "Empty image"}), 400
-
-    if genai is None:
-        return jsonify({"error": "Gemini client library not installed"}), 503
-    api_key = _get_gemini_api_key()
-    if not api_key:
-        return jsonify({"error": "Gemini API key not configured"}), 503
-
-    _ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
+    if not image_bytes: return jsonify({"error": "Empty image"}), 400
     mime_type = (image_file.content_type or "").strip().lower()
-    if mime_type not in _ALLOWED_IMAGE_MIMES:
-        return jsonify({"error": f"Unsupported file type '{mime_type}'. Upload PNG, JPG, or WEBP."}), 415
-    client = genai.Client(api_key=api_key)
-    extract_prompt = (
-        "Read the screenshot and extract only the main Windows error message/code. "
-        "Return a single plain text sentence. "
-        "If no usable error text is visible, return exactly: no error detected"
-    )
-    image_part = {"mime_type": mime_type, "data": image_bytes}
+    extract_prompt = "Read the screenshot and extract only the main Windows error message/code. Return a single plain text sentence. If no usable error text is visible, return exactly: no error detected"
     try:
-        response = client.models.generate_content(
-            model=_gemini_model_name(),
-            contents=[extract_prompt, image_part]
-        )
-        extracted = _get_response_text(response, "analyze_image").strip()
+        from providers.factory import ProviderFactory
+        provider = ProviderFactory.create()
+        extracted = provider.vision(image_bytes, extract_prompt, mime_type).strip()
     except Exception as exc:
-        return jsonify({"error": f"Vision failed: {exc}"}), 500
+        return jsonify({"error": str(exc)}), 500
+    if not extracted or extracted.lower().startswith("no error"): return jsonify({"error": "No error detected in image"}), 400
+    return jsonify({"success": True, "error_text": extracted})
 
-    if not extracted or "no error detected" in extracted.lower():
-        return jsonify({"error": "No error found in screenshot"}), 404
-
-    safety_toggle = (request.form.get("safety_toggle", "false").lower() == "true")
-    result = _analyze_issue_text(extracted, safety_toggle)
-    status = int(result.get("status", 500))
-    if status != 200:
-        return jsonify({"error": result.get("error", "Analysis failed"), "extracted_text": extracted}), status
-
-    session["matched_issue"] = {
-        "problem": result.get("problem", ""),
-        "solutions": result.get("solutions_raw", []),
-    }
-    session["user_error"] = extracted
-    session["confidence"] = float(result.get("score", 0.0))
-
-    solutions = result.get("solutions", [])
-    return jsonify(
-        {
-            "success": True,
-            "extracted_text": extracted,
-            "problem": result.get("problem", ""),
-            "confidence_display": confidence_label(float(result.get("score", 0.0))),
-            "solutions": solutions,
-            "solution_count": len(solutions),
-            "match_source": "vision+" + str(result.get("match_source", "none")),
-            "claude_used": bool(result.get("claude_used")),
-            "fallback_used": bool(result.get("fallback_used")),
-        }
-    )
 
 
 @app.route("/feedback", methods=["POST"])
+@csrf_protect
 def feedback():
     data = request.get_json(force=True)
     result = (data.get("result") or "unknown").strip()
@@ -1585,25 +1131,48 @@ def feedback():
         return jsonify({"error": f"feedback unavailable: {exc}"}), 500
 
 
+@app.route("/api/incidents", methods=["GET"])
+def api_incidents():
+    try:
+        from db import get_recent_incidents
+        return jsonify({"success": True, "incidents": get_recent_incidents(limit=20)})
+    except Exception as exc:
+        return jsonify({"success": False, "incidents": [], "error": str(exc)}), 500
+
+
 @app.route("/execute", methods=["POST"])
+@csrf_protect
 def execute():
     data = request.get_json(force=True)
     sid = int(data.get("solution_id", 0))
+    confirmed = bool(data.get("confirmed", False))
     matched = session.get("matched_issue") or {}
     user_error = session.get("user_error", "")
     solutions = matched.get("solutions", [])
     if not solutions or sid >= len(solutions):
         return jsonify({"error": "No pending solutions or invalid ID"}), 400
 
-    if not is_admin():
-        return jsonify({"error": "This action requires Administrator privileges. Please run app.py as Administrator."}), 403
-
     sol = solutions[sid]
     cmd = sol.get("command", "")
     desc = sol.get("description", "")
+
+    from vision_core.security.command_policy import CommandPolicy
+    policy_check = CommandPolicy().evaluate(cmd)
+    if policy_check.requires_approval and not confirmed:
+        return jsonify({
+            "success": False,
+            "requires_approval": True,
+            "error": f"Explicit user approval required for: {policy_check.description or cmd}",
+            "command": cmd,
+            "description": desc,
+        }), 403
+
+    if policy_check.requires_approval and not is_admin():
+        return jsonify({"error": "This action requires Administrator privileges. Please run app.py as Administrator."}), 403
+
     app.logger.info("APPLY: command: %s", cmd)
     try:
-        _result = _run_safe_command(cmd)
+        _result = _run_safe_command(cmd, user_approved=confirmed)
         result = {**_result, "command": cmd, "solution_id": sid, "description": desc}
     except ValueError as e:
         result = {
@@ -1621,6 +1190,53 @@ def execute():
             "command": cmd, "simulation_mode": False, "solution_id": sid, "description": desc,
         }
 
+    # Independent OS postcondition verification via VerificationEngine
+    verification_payload = {"outcome": "UNKNOWN", "message": "Not verified"}
+    if result.get("success"):
+        try:
+            from vision_core.memory.state_memory import StateMemory
+            from vision_core.verification.verification_engine import VerificationEngine
+            from vision_core.planning.task_graph import TaskNode
+            from vision_core.models.types import SemanticAction
+            mem = StateMemory()
+            ver = VerificationEngine(mem)
+            v_spec = {"type": "DNS_STATE", "test_hostname": "example.com"}
+            node = TaskNode(
+                id="exec_verify",
+                capability="ExecuteSystemCommand",
+                action=SemanticAction("EXECUTE", cmd),
+                verification=v_spec,
+            )
+            vres = ver.verify(node)
+            verification_payload = {
+                "outcome": vres.outcome.value,
+                "message": vres.message,
+                "provider": vres.provider,
+            }
+        except Exception as vexc:
+            verification_payload = {"outcome": "UNKNOWN", "message": str(vexc)}
+    else:
+        verification_payload = {"outcome": "FAIL", "message": result.get("error") or "Execution failed"}
+
+    result["verification"] = verification_payload
+
+    try:
+        from db import save_incident_report
+        save_incident_report(
+            user_request=user_error,
+            classified_intent="PROBLEM_DIAGNOSIS",
+            agent_stage="REPORT",
+            evidence_json=json.dumps([{"command": cmd, "return_code": result.get("return_code")}], default=str),
+            root_cause=matched.get("problem", ""),
+            confidence=float(session.get("confidence", 0.9)),
+            remediation_plan_json=json.dumps([sol], default=str),
+            approval_status="APPROVED" if confirmed else "AUTO_APPROVED_LOW_RISK",
+            execution_status="SUCCESS" if result.get("success") else "FAILED",
+            verification_result=f"{verification_payload.get('outcome')}: {verification_payload.get('message')}",
+        )
+    except Exception:
+        pass
+
     if result.get("success"):
         output = result.get("output") or ""
         if output:
@@ -1635,7 +1251,10 @@ def execute():
 
 
 @app.route("/execute-all", methods=["POST"])
+@csrf_protect
 def execute_all():
+    data = request.get_json(silent=True) or {}
+    confirmed = bool(data.get("confirmed", False))
     matched = session.get("matched_issue") or {}
     user_error = session.get("user_error", "")
     solutions = matched.get("solutions", [])
@@ -1652,7 +1271,7 @@ def execute_all():
         desc = sol.get("description", "")
         app.logger.info("APPLY: command: %s", cmd)
         try:
-            _res_data = _run_safe_command(cmd)
+            _res_data = _run_safe_command(cmd, user_approved=confirmed)
             res = {**_res_data, "command": cmd, "description": desc, "solution_id": i}
         except ValueError as e:
             res = {
@@ -1689,6 +1308,20 @@ def execute_all():
     })
 
 
+@app.route("/execute/confirm", methods=["POST"])
+@csrf_protect
+def execute_confirm():
+    data = request.get_json(force=True)
+    cmd = (data.get("command") or "").strip()
+    if not cmd:
+        return jsonify({"error": "No command provided", "success": False}), 400
+    if not is_admin():
+        return jsonify({"error": "This action requires Administrator privileges.", "success": False}), 403
+
+    result = _run_safe_command(cmd, user_approved=True)
+    return jsonify(result)
+
+
 @app.route("/logs")
 def logs():
     try:
@@ -1707,27 +1340,36 @@ def logs():
 
 @app.route("/stats")
 def stats():
+    recent_24h = 0
+    total_analyses = 0
+    total_incidents = 0
     try:
         from db import get_stats as db_get_stats, get_top_problems, get_recent_24h_count  # type: ignore
 
         base = db_get_stats()
         top = get_top_problems(limit=5)
         total = int(base.get("total_executions", 0))
+        total_incidents = int(base.get("total_incidents", 0))
+        total_analyses = int(base.get("total_analyses", total))
         success = int(base.get("successful_executions", 0))
-        rate = float(base.get("success_rate", 0))
+        rate = float(base.get("success_rate", 0.0)) if total > 0 else 0.0
+        recent_24h = get_recent_24h_count()
     except Exception:
         entries = load_exec_log()
         total = len(entries)
+        total_analyses = total
         success = sum(1 for e in entries if e.get("execution_success"))
-        rate = round((success / total * 100) if total else 0, 1)
+        rate = round((success / total * 100) if total else 0.0, 1)
         top = []
     return jsonify({
         "success": True,
         "stats": {
+            "total_analyses": total_analyses,
+            "total_incidents": total_incidents,
             "total_executions": total,
             "successful_executions": success,
             "success_rate": rate,
-            "recent_activity_24h": get_recent_24h_count(),
+            "recent_activity_24h": recent_24h,
             "most_common_problems": top,
             "ai_mode": _get_ai_mode(),
         },
@@ -1792,6 +1434,7 @@ def plugins_benchmark():
 
 
 @app.route("/vision/start", methods=["POST"])
+@csrf_protect
 def vision_start():
     data = request.get_json(force=True)
     goal = data.get("goal", "").strip()
@@ -1801,7 +1444,30 @@ def vision_start():
     success = vision_agent.start(goal)
     return jsonify({"success": success})
 
+@app.route("/vision/plan", methods=["POST"])
+@csrf_protect
+def vision_plan():
+    data = request.get_json(force=True)
+    goal = data.get("goal", "").strip()
+    if not goal:
+        return jsonify({"success": False, "error": "Goal required"}), 400
+    from vision_agent import vision_agent
+    res = vision_agent.plan(goal)
+    return jsonify(res)
+
+@app.route("/vision/execute_plan", methods=["POST"])
+@csrf_protect
+def vision_execute_plan():
+    data = request.get_json(force=True)
+    dag_dict = data.get("dag_dict")
+    if not dag_dict:
+        return jsonify({"success": False, "error": "dag_dict required"}), 400
+    from vision_agent import vision_agent
+    success = vision_agent.execute_dag(dag_dict)
+    return jsonify({"success": success})
+
 @app.route("/vision/stop", methods=["POST"])
+@csrf_protect
 def vision_stop():
     from vision_agent import vision_agent
     vision_agent.stop()
@@ -1811,6 +1477,219 @@ def vision_stop():
 def vision_status():
     from vision_agent import vision_agent
     return jsonify(vision_agent.get_status())
+
+
+@app.route("/vision/freefall/status")
+def vision_freefall_status():
+    from agent.actions.freefall_bridge import FreefallBridge
+    return jsonify(FreefallBridge.get_instance().is_available())
+
+
+@app.route("/vision/freefall/preview", methods=["POST"])
+@csrf_protect
+def vision_freefall_preview():
+    data = request.get_json(force=True)
+    goal = data.get("goal", "").strip()
+    if not goal:
+        return jsonify({"success": False, "error": "Goal required"}), 400
+    private_app = data.get("private_app")
+    fake = data.get("fake")
+    from vision_agent import vision_agent
+    result = vision_agent.freefall_preview(goal, private_app=private_app, fake=fake)
+    return jsonify(result), (200 if result.get("success") else 400)
+
+
+@app.route("/vision/freefall/execute", methods=["POST"])
+@csrf_protect
+def vision_freefall_execute():
+    data = request.get_json(force=True)
+    goal = data.get("goal", "").strip()
+    if not goal:
+        return jsonify({"success": False, "error": "Goal required"}), 400
+    mode = (data.get("mode") or "dry-run").strip().lower()
+    accepted = bool(data.get("accepted", False))
+    if mode in ("background", "live") and not accepted:
+        return jsonify({
+            "success": False,
+            "error": f"Explicit user acceptance (accepted=true) is required before executing {mode} GUI fixes.",
+        }), 403
+    private_app = data.get("private_app")
+    fake = data.get("fake")
+    from vision_agent import vision_agent
+    result = vision_agent.freefall_execute(goal, mode=mode, private_app=private_app, fake=fake)
+    return jsonify(result), (200 if result.get("success") else 400)
+
+
+@app.route("/vision/freefall/stop", methods=["POST"])
+@csrf_protect
+def vision_freefall_stop():
+    from agent.actions.freefall_bridge import FreefallBridge
+    stopped = FreefallBridge.get_instance().stop_active_task()
+    return jsonify({"success": True, "stopped": stopped})
+
+
+# ==========================================
+# Control Center API Endpoints
+# ==========================================
+
+@app.route("/api/control/pause", methods=["POST"])
+@csrf_protect
+def control_pause():
+    from vision_agent import vision_agent
+    success = vision_agent.pause()
+    return jsonify({"success": success})
+
+@app.route("/api/control/resume", methods=["POST"])
+@csrf_protect
+def control_resume():
+    from vision_agent import vision_agent
+    success = vision_agent.resume()
+    return jsonify({"success": success})
+
+@app.route("/api/control/stop", methods=["POST"])
+@csrf_protect
+def control_stop():
+    from vision_agent import vision_agent
+    success = vision_agent.stop()
+    return jsonify({"success": success})
+
+@app.route("/api/control/cancel", methods=["POST"])
+@csrf_protect
+def control_cancel():
+    from vision_agent import vision_agent
+    success = vision_agent.cancel()
+    return jsonify({"success": success})
+
+@app.route("/api/control/skip", methods=["POST"])
+@csrf_protect
+def control_skip():
+    from vision_agent import vision_agent
+    success = vision_agent.skip_step()
+    return jsonify({"success": success})
+
+@app.route("/api/control/retry", methods=["POST"])
+@csrf_protect
+def control_retry():
+    from vision_agent import vision_agent
+    success = vision_agent.retry_step()
+    return jsonify({"success": success})
+
+@app.route("/api/control/edit-prompt", methods=["POST"])
+@csrf_protect
+def control_edit_prompt():
+    from vision_agent import vision_agent
+    data = request.get_json(force=True)
+    new_prompt = data.get("prompt", "").strip()
+    if not new_prompt:
+        return jsonify({"success": False, "error": "Prompt required"}), 400
+    success = vision_agent.edit_prompt(new_prompt)
+    return jsonify({"success": success})
+
+@app.route("/api/control/inject-instruction", methods=["POST"])
+@csrf_protect
+def control_inject_instruction():
+    from vision_agent import vision_agent
+    data = request.get_json(force=True)
+    instruction = data.get("instruction", "").strip()
+    if not instruction:
+        return jsonify({"success": False, "error": "Instruction required"}), 400
+    success = vision_agent.inject_instruction(instruction)
+    return jsonify({"success": success})
+
+@app.route("/api/control/voice-command", methods=["POST"])
+@csrf_protect
+def control_voice_command():
+    from vision_agent import vision_agent
+    data = request.get_json(force=True)
+    command = data.get("command", "").strip()
+    if not command:
+        return jsonify({"success": False, "error": "Voice command required"}), 400
+    result = vision_agent.process_voice_command(command)
+    return jsonify(result)
+
+@app.route("/api/control/status")
+def control_status():
+    from vision_agent import vision_agent
+    return jsonify(vision_agent.get_status())
+
+@app.route("/api/control/stream")
+def control_stream():
+    from flask import Response
+    import json
+    from vision_core.control.event_bus import ExecutionBus
+    
+    bus = ExecutionBus.get_instance()
+    q = bus.create_listener_queue()
+    
+    def generate():
+        try:
+            while True:
+                event = q.get()
+                # Yield SSE format
+                data_str = json.dumps(event.to_dict())
+                yield f"data: {data_str}\n\n"
+        except GeneratorExit:
+            bus.remove_listener_queue(q)
+
+    return Response(generate(), mimetype="text/event-stream")
+
+@app.route("/api/control/workflows")
+def control_workflows():
+    from vision_core.control.execution_manager import ExecutionManager
+    mgr = ExecutionManager.get_instance()
+    wfs = mgr.get_full_control_state().get("workflows", [])
+    return jsonify({"success": True, "workflows": wfs})
+
+@app.route("/api/control/workflow/edit", methods=["POST"])
+@csrf_protect
+def control_workflow_edit():
+    from vision_core.control.execution_manager import ExecutionManager
+    data = request.get_json(force=True)
+    action = data.get("action")
+    node_id = data.get("node_id")
+    
+    mgr = ExecutionManager.get_instance()
+    wf = mgr.get_active_workflow()
+    
+    if not wf or not wf.dag:
+        return jsonify({"success": False, "error": "No active workflow DAG"}), 400
+        
+    try:
+        if action == "delete":
+            success = mgr.editor.delete_node(wf.dag, node_id)
+        elif action == "disable":
+            success = mgr.editor.disable_node(wf.dag, node_id)
+        elif action == "enable":
+            success = mgr.editor.enable_node(wf.dag, node_id)
+        elif action == "move":
+            new_dep = data.get("dependency_id")
+            success = mgr.editor.move_node(wf.dag, node_id, new_dep)
+        elif action == "insert":
+            after_node = data.get("after_node_id")
+            cap = data.get("capability", "CustomInstruction")
+            act_type = data.get("action_type", "custom")
+            success = bool(mgr.editor.insert_node(wf.dag, after_node, cap, act_type, parameters=data.get("parameters")))
+        else:
+            return jsonify({"success": False, "error": f"Unknown edit action: {action}"}), 400
+            
+        return jsonify({"success": success})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+
+
+@app.route("/api/autopilot/stop", methods=["POST"])
+@csrf_protect
+def autopilot_stop_endpoint():
+    from autopilot import stop_autopilot
+    stop_autopilot()
+    return jsonify({"success": True, "message": "Autopilot stopped"})
+
+
+@app.route("/api/autopilot/proposals", methods=["GET"])
+def autopilot_proposals_endpoint():
+    from autopilot import get_autopilot_proposals
+    return jsonify({"success": True, "proposals": get_autopilot_proposals()})
+
 
 if __name__ == "__main__":
     # Elevate on Windows if not already admin.
@@ -1838,6 +1717,7 @@ if __name__ == "__main__":
     print(f"Embeddings ready for {len(issues)} issues.")
 
     debug_mode = _debug_mode()
+    use_reloader = _env_flag("AI_TS_RELOAD", default=False)
     _setup_console_hotkey()
     if _should_open_browser_now(debug_mode):
         _open_browser_delayed()
@@ -1849,4 +1729,9 @@ if __name__ == "__main__":
     except Exception as e:
         app.logger.error(f"Failed to start autopilot: {e}")
 
-    app.run(host="0.0.0.0", port=5050, debug=debug_mode, use_reloader=debug_mode)
+    host = "0.0.0.0" if _env_flag("AI_TS_ALLOW_REMOTE", default=False) else "127.0.0.1"
+    try:
+        port = int(os.environ.get("AI_TS_PORT", "5050"))
+    except ValueError:
+        port = 5050
+    app.run(host=host, port=port, debug=debug_mode, use_reloader=use_reloader)

@@ -1,586 +1,417 @@
-"""
-vision_agent.py – Enterprise Production-Grade Autonomous Desktop Agent
-=======================================================================
-30-Pillar Architecture:
-1. Natural Language Parser
-2. Intent Classifier
-3. Target Router
-4. Hierarchical Task Planner (DAG Task Graph)
-5. World State Manager
-6. Action History (Immutable Log)
-7. Completed Step Tracking
-8. Action Locking
-9. Execution Scheduler (Single-Threaded Lock)
-10. Specialized Executors (OS, Browser, UI, Accessibility, Keyboard, Terminal)
-11. Multi-Signal Verification (Window Title + Process + Visual Diff + Accessibility)
-12. Browser State Management (Tab Reuse & URL Matching)
-13. Windows Shell Knowledge (Win key, ms-settings:, control.exe, explorer, Win+D, Win+R)
-14. Intelligent Waiting (UI Transition Stabilization)
-15. Popup & Dialog Handler
-16. Error Recovery Engine (3 Retries + Diagnostic Report)
-17. Adaptive UI Learning (Centroid Tracking)
-18. Clipboard Intelligence
-19. File & Path Understanding
-20. Download & Upload Manager Integration
-21. Window Manager (Handles, Visibility, Restoration)
-22. Notification Observer
-23. Session Memory
-24. Human Confirmation Safeguard (Destructive Command Shield)
-25. Structured Logging & Diagnostics
-26. Performance Optimizations (1ms Win32 C EnumWindows)
-27. Safety Constraints & Non-Spam Guarantees
-"""
-
-import threading
-import time
-import base64
-import io
-import json
 import os
-import subprocess
-import re
-from typing import Optional, Dict, Any, List, Tuple, Set
-import cv2
-import numpy as np
+import sys
+import time
+import json
+import threading
 
-from workflows.nlu_pipeline import SemanticParser
-from workflows.workflow_builder import WorkflowBuilder
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+if hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+from typing import Dict, Any
+from dataclasses import asdict
 
-try:
-    import pyautogui
-    from PIL import ImageGrab, Image, ImageChops
-    pyautogui.FAILSAFE = True
-    pyautogui.PAUSE = 0.1
-except ImportError:
-    pyautogui = None
+from vision_core.nlu.semantic_parser import SemanticParser
+from vision_core.planner.task_graph_builder import TaskGraphBuilder
+from vision_core.memory.memory_manager import MemoryManager
+from vision_core.control.execution_manager import ExecutionManager
+from vision_core.control.hud_controller import HUDController
 
-try:
-    from pywinauto import Desktop
-    PYWINAUTO_AVAILABLE = True
-except ImportError:
-    PYWINAUTO_AVAILABLE = False
-
-_GEMINI_MODEL = "gemini-2.5-flash"
-
-
-# ── 1. FAST NATIVE WINDOW & PROCESS DETECTOR ──────────────────────────────────
-
-class WindowDetector:
-    @staticmethod
-    def get_open_windows() -> List[Dict[str, Any]]:
-        """Enumerate visible desktop windows in 1ms using native Win32 C API."""
-        windows = []
-        try:
-            import ctypes
-            EnumWindows = ctypes.windll.user32.EnumWindows
-            EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_int, ctypes.c_int)
-            GetWindowTextW = ctypes.windll.user32.GetWindowTextW
-            IsWindowVisible = ctypes.windll.user32.IsWindowVisible
-
-            def foreach_window(hwnd, lParam):
-                if IsWindowVisible(hwnd):
-                    length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
-                    if length > 0:
-                        buff = ctypes.create_unicode_buffer(length + 1)
-                        GetWindowTextW(hwnd, buff, length + 1)
-                        t = buff.value.strip()
-                        if t:
-                            windows.append({"hwnd": hwnd, "title": t, "title_lower": t.lower()})
-                return True
-
-            EnumWindows(EnumWindowsProc(foreach_window), 0)
-        except Exception:
-            pass
-        return windows
-
-    @staticmethod
-    def is_window_open(target_name: str) -> bool:
-        """Check if window/process matching target_name exists."""
-        target_lower = target_name.lower().strip()
-        aliases = [target_lower]
-        if "setting" in target_lower:
-            aliases.extend(["settings", "systemsettings", "systemsettings.exe"])
-        elif "control" in target_lower:
-            aliases.extend(["control panel", "control.exe"])
-        elif "notepad" in target_lower:
-            aliases.extend(["notepad", "notepad.exe"])
-        elif "browser" in target_lower or "firefox" in target_lower or "chrome" in target_lower or "edge" in target_lower:
-            aliases.extend(["firefox", "chrome", "msedge", "browser"])
-
-        windows = WindowDetector.get_open_windows()
-        for w in windows:
-            for alias in aliases:
-                if alias in w["title_lower"]:
-                    return True
-        return False
-
-
-# ── 2. VISUAL VERIFIER & ELEMENT TRACKER ──────────────────────────────────────
-
-class VisualVerifier:
-    def __init__(self, threshold: float = 0.01):
-        self.last_frame = None
-        self.threshold = threshold
-
-    def has_changed(self, current_frame: Image.Image) -> bool:
-        """Threshold-based frame difference check."""
-        if self.last_frame is None:
-            self.last_frame = current_frame
-            return True
-        diff = ImageChops.difference(self.last_frame, current_frame)
-        self.last_frame = current_frame
-        bbox = diff.getbbox()
-        if bbox is None:
-            return False
-        stat = np.array(diff).mean() / 255.0
-        return stat > self.threshold
-
-
-class ElementTracker:
-    def __init__(self, max_distance: int = 40):
-        self.elements = {}
-        self.max_distance = max_distance
-        self.next_id = 1
-
-    def update(self, centroids: List[Tuple[int, int]]) -> Dict[int, Tuple[int, int]]:
-        import math
-        new_elements = {}
-        used_ids = set()
-        for cx, cy in centroids:
-            matched_id = None
-            min_dist = self.max_distance
-            for eid, (ex, ey) in self.elements.items():
-                if eid in used_ids:
-                    continue
-                dist = math.hypot(cx - ex, cy - ey)
-                if dist < min_dist:
-                    min_dist = dist
-                    matched_id = eid
-            if matched_id:
-                new_elements[matched_id] = (cx, cy)
-                used_ids.add(matched_id)
-            else:
-                new_elements[self.next_id] = (cx, cy)
-                self.next_id += 1
-        self.elements = new_elements
-        return self.elements
-
-
-# ── 3. NATURAL LANGUAGE PARSER & INTENT CLASSIFIER ────────────────────────────
-# Replaced by SemanticParser and WorkflowBuilder
-
-# ── 4. TARGET ROUTER & SPECIALIZED EXECUTORS ─────────────────────────────────
-
-class HumanConfirmationSafeguard:
-    DESTRUCTIVE_KEYWORDS = {"format", "rmdir /s", "del /f /q", "delete database", "drop table", "shutdown /s", "payment", "buy now"}
-
-    @staticmethod
-    def is_safe(command: str) -> bool:
-        cmd_lower = command.lower()
-        return not any(kw in cmd_lower for kw in HumanConfirmationSafeguard.DESTRUCTIVE_KEYWORDS)
-
-
-class OSExecutor:
-    @staticmethod
-    def launch_app(app_name: str) -> Tuple[bool, str]:
-        app_clean = app_name.lower().strip()
-        if WindowDetector.is_window_open(app_clean):
-            return True, f"Application '{app_name}' is already running/open. Reusing window."
-        try:
-            if app_clean == "notepad":
-                subprocess.Popen("start notepad.exe", shell=True)
-            elif app_clean in ("firefox", "chrome", "edge"):
-                subprocess.Popen(f'start "" "{app_clean}"', shell=True)
-            else:
-                subprocess.Popen(f'start "" "{app_name}"', shell=True)
-            time.sleep(1.0)
-            return True, f"Launched application: {app_name}"
-        except Exception as e:
-            return False, f"Failed to launch app '{app_name}': {e}"
-
-    @staticmethod
-    def run_cmd(cmd: str) -> Tuple[bool, str]:
-        try:
-            subprocess.Popen(cmd, shell=True)
-            time.sleep(1.0)
-            return True, f"Executed command: {cmd}"
-        except Exception as e:
-            return False, f"Command execution error: {e}"
-
-
-class BrowserExecutor:
-    @staticmethod
-    def navigate(url: str, opened_urls: Set[str], browser_open: bool) -> Tuple[bool, str]:
-        if url in opened_urls and browser_open:
-            return True, f"URL '{url}' already open in browser tab."
-        try:
-            subprocess.Popen(f'start "" "{url}"', shell=True)
-            time.sleep(1.5)
-            opened_urls.add(url)
-            return True, f"Navigated browser to: {url}"
-        except Exception as e:
-            return False, f"Failed browser navigation to '{url}': {e}"
-
-
-class KeyboardExecutor:
-    @staticmethod
-    def press_key(key: str) -> Tuple[bool, str]:
-        if pyautogui:
-            pyautogui.press(key)
-            time.sleep(0.2)
-            return True, f"Pressed key: {key}"
-        return False, "PyAutoGUI unavailable"
-
-    @staticmethod
-    def hotkey(keys: List[str]) -> Tuple[bool, str]:
-        if pyautogui:
-            pyautogui.hotkey(*keys)
-            time.sleep(0.2)
-            return True, f"Pressed hotkey: {'+'.join(keys)}"
-        return False, "PyAutoGUI unavailable"
-
-    @staticmethod
-    def type_text(text: str) -> Tuple[bool, str]:
-        if pyautogui:
-            pyautogui.write(text)
-            time.sleep(0.2)
-            return True, f"Typed text: '{text}'"
-        return False, "PyAutoGUI unavailable"
-
-
-class UIExecutor:
-    @staticmethod
-    def click_id(eid: int, som_mapping: Dict[int, Tuple[int, int]]) -> Tuple[bool, str]:
-        if eid in som_mapping and pyautogui:
-            pyautogui.click(*som_mapping[eid])
-            time.sleep(0.3)
-            return True, f"Clicked element ID: {eid}"
-        return False, f"Element ID {eid} not found in screen mapping"
-
-
-class TargetRouter:
-    @staticmethod
-    def execute(action: Dict[str, Any], state: Any, som_mapping: Dict[int, Tuple[int, int]]) -> Tuple[bool, str]:
-        atype = action.get("type", "")
-        payload = action.get("cmd") or action.get("app") or action.get("text") or action.get("url") or action.get("target") or ""
-
-        # Safety Guard
-        if not HumanConfirmationSafeguard.is_safe(str(payload)):
-            return False, f"Action blocked by Safety Safeguard: '{payload}' requires explicit human confirmation."
-
-        # Legacy Support
-        if atype == "LAUNCH_APP":
-            return OSExecutor.launch_app(action.get("app", "notepad"))
-        if atype == "LAUNCH_CMD":
-            return OSExecutor.run_cmd(action.get("cmd", ""))
-        if atype == "NAVIGATE_URL":
-            return BrowserExecutor.navigate(action.get("url", "https://google.com"), state.opened_urls, state.browser_open)
-        if atype == "PRESS_KEY":
-            return KeyboardExecutor.press_key(action.get("key", "win"))
-        if atype == "HOTKEY":
-            return KeyboardExecutor.hotkey(action.get("keys", []))
-        if atype == "TYPE_TEXT":
-            return KeyboardExecutor.type_text(action.get("text", ""))
-        if atype == "CLICK_ID":
-            return UIExecutor.click_id(int(action.get("id", -1)), som_mapping)
-        if atype == "WAIT_UI":
-            time.sleep(action.get("seconds", 1))
-            return True, "Intelligent UI transition wait completed"
-        if atype == "DONE":
-            return True, "Workflow completed"
-
-        # New Semantic Pipeline Support
-        from workflows.nlu_pipeline import ActionLibrary
-        
-        if atype == ActionLibrary.OPEN_APPLICATION.value:
-            return OSExecutor.launch_app(action.get("target", "notepad"))
-        if atype == ActionLibrary.OPEN_URL.value:
-            return BrowserExecutor.navigate(action.get("target", "https://google.com"), state.opened_urls, state.browser_open)
-        if atype == ActionLibrary.OPEN_WINDOWS_PANEL.value:
-            return OSExecutor.run_cmd("control.exe")
-        if atype == ActionLibrary.OPEN_SETTINGS.value:
-            return OSExecutor.run_cmd("start ms-settings:")
-        if atype == ActionLibrary.OPEN_WIFI.value:
-            return OSExecutor.run_cmd("start ms-settings:network-wifi")
-        if atype == ActionLibrary.CONNECT_WIFI.value:
-            ssid = action.get("ssid", "")
-            return OSExecutor.run_cmd(f'netsh wlan connect name="{ssid}"')
-        if atype == ActionLibrary.OPEN_EMAIL.value:
-            return BrowserExecutor.navigate("https://mail.google.com", state.opened_urls, state.browser_open)
-        if atype == ActionLibrary.COMPOSE_EMAIL.value:
-            to = action.get("recipient", "")
-            su = action.get("subject", "")
-            body = action.get("body", "")
-            url = f"https://mail.google.com/mail/?view=cm&fs=1&to={to}&su={su}&body={body}"
-            return BrowserExecutor.navigate(url, state.opened_urls, state.browser_open)
-        if atype == ActionLibrary.WAIT.value:
-            time.sleep(action.get("seconds", 1))
-            return True, "Wait completed"
-        if atype == ActionLibrary.VERIFY.value:
-            return True, "Verification step processed"
-            
-        return False, f"Unknown action type: {atype}"
-
-
-# ── 5. HIERARCHICAL TASK PLANNER ─────────────────────────────────────────────
-# Replaced by WorkflowBuilder
-
-# ── 6. WORLD STATE & ACTION HISTORY MANAGER ───────────────────────────────────
-
-class WorldStateManager:
-    def __init__(self):
-        self.open_windows: Set[str] = set()
-        self.browser_open: bool = False
-        self.gmail_open: bool = False
-        self.compose_open: bool = False
-        self.opened_urls: Set[str] = set()
-        self.completed_steps: Set[str] = set()
-        self.step_retry_counts: Dict[str, int] = {}
-        self.action_lock: Optional[str] = None
-        self.history: List[Dict[str, Any]] = []
-
-    def update_from_windows(self, windows: List[Dict[str, Any]]):
-        self.open_windows = {w["title_lower"] for w in windows}
-        all_text = " ".join(self.open_windows)
-        self.browser_open = any(b in all_text for b in ["firefox", "chrome", "edge", "browser"])
-        self.gmail_open = "gmail" in all_text or "inbox" in all_text
-        self.compose_open = "compose" in all_text or "new message" in all_text
-        if self.gmail_open:
-            self.opened_urls.add("https://mail.google.com")
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "browser_open": self.browser_open,
-            "gmail_open": self.gmail_open,
-            "compose_open": self.compose_open,
-            "open_windows": list(self.open_windows)[:10],
-            "completed_steps": list(self.completed_steps),
-            "action_lock": self.action_lock,
-        }
-
-
-# ── 7. MAIN VISION AGENT PIPELINE ─────────────────────────────────────────────
-
-class VisionAgent:
+class VisionAgentFacade:
+    """
+    Unified Production Runtime Facade for the Vision Agent.
+    Routes execution to canonical vision_core modules and exposes
+    interactive Control Center actions.
+    """
     def __init__(self):
         self.running = False
         self.goal = ""
-        self.current_frame_b64 = ""
         self.log = []
-        self.verifier = VisualVerifier()
-        self.tracker = ElementTracker()
-        self.state_manager = WorldStateManager()
-        self.execution_lock = threading.Lock()
-        self._gemini_client = None
-        self._som_mapping = {}
+        self.current_frame_b64 = None
+        
+        from providers.factory import ProviderFactory
+        self.provider = ProviderFactory.create()
+            
+        # Initialize Core Components
+        self.memory_manager = MemoryManager()
+        self.semantic_parser = SemanticParser(self.provider)
+        self.task_graph_builder = TaskGraphBuilder()
+        from vision_core.verification.verification_engine import VerificationEngine
+        self.verifier = VerificationEngine(self.memory_manager)
+        
+        from vision_core.execution.execution_engine import ExecutionFSM
+        self.fsm = ExecutionFSM(self.memory_manager, self.verifier)
+        
+        self.manager = ExecutionManager.get_instance()
+        self.manager.attach_fsm(self.fsm)
+        self.hud_controller = HUDController(self.manager)
+        from vision_core.orchestrator.unified_router import UnifiedRequestRouter
+        self.router = UnifiedRequestRouter(
+            provider=self.provider,
+            memory_manager=self.memory_manager,
+            fsm=self.fsm,
+        )
+        self.last_transparency: Dict[str, Any] = {}
 
-    def start(self, goal: str) -> bool:
-        self.goal = goal
+        # Agentic Diagnose-and-Fix Loop Integration
+        from agent.loop import AgenticDiagnoseAndFixLoop
+        from agent.llm import LLMClient
+        from agent.actions.freefall_bridge import FreefallBridge
+        self.agent_llm = LLMClient(provider=self.provider)
+        self.agent_loop = AgenticDiagnoseAndFixLoop(
+            llm_client=self.agent_llm,
+            event_listener=self._on_agent_event,
+        )
+        self.freefall = FreefallBridge.get_instance()
+        from vision_core.problem.gemini_decision_engine import GeminiDecisionEngine
+        self.decision_engine = GeminiDecisionEngine(provider=self.provider)
+        self._decision_stop_event = threading.Event()
+
+    def _on_agent_event(self, event: Dict[str, Any]):
+        phase = event.get("phase", "INFO")
+        msg = event.get("message", "")
+        formatted = f"[{phase}] {msg}"
+        self._append_log(formatted)
+        try:
+            from vision_core.control.event_bus import ExecutionBus, Event, EventType
+            ExecutionBus.get_instance().publish(Event(
+                event_type=EventType.LLM_THOUGHT_UPDATED,
+                payload={"thought": formatted, "phase": phase, "message": msg, "timestamp": event.get("timestamp")},
+            ))
+        except Exception:
+            pass
+
+    def _append_log(self, msg: str):
+        try:
+            print(msg)
+        except UnicodeEncodeError:
+            try:
+                print(msg.encode("ascii", errors="backslashreplace").decode("ascii"))
+            except Exception:
+                pass
+        self.log.append(f"[{time.strftime('%H:%M:%S')}] {msg}")
+        self.manager.push_llm_thought(msg)
+
+    def start(self, goal: str, block: bool = False):
+        if self.running:
+            return False
+            
         self.running = True
-        self.state_manager = WorldStateManager()
-        self._init_hud()
-        self._log("🚀 30-Pillar Production Vision Agent starting...")
-        threading.Thread(target=self._control_loop, daemon=True).start()
+        self.goal = goal
+        self.log = []
+        self._append_log(f"Starting Agentic Vision Loop with goal: {goal}")
+        
+        if block:
+            self._run_agentic_loop()
+        else:
+            self._thread = threading.Thread(target=self._run_agentic_loop, daemon=True)
+            self._thread.start()
+            
         return True
 
-    def _init_hud(self):
+    def plan(self, goal: str) -> Dict[str, Any]:
+        """
+        Agentic Plan Generation:
+        Collects real evidence and queries LLM for diagnosis & remediation steps,
+        returning a DAG for the Execution Sandbox.
+        Never throws a 'please clarify' failure.
+        """
+        self.goal = goal
+        self.log = []
+        self._append_log(f"Planning Agentic Vision Loop for goal: {goal}")
+
+        category, is_direct = self.agent_llm.classify_intent(goal)
+        self._append_log(f"[Intake] Intent classified: [{category.upper()}] (Direct Task: {is_direct})")
+
+        from agent.collectors import collect_evidence_for_category
+        from agent.actions.registry import get_allowed_actions_documentation
+        from agent.models import PlanStep
+
+        evidence, ss = collect_evidence_for_category(category, include_screenshot=True)
+        self._append_log(f"[Observe] Collected machine evidence ({len(evidence)} subsystems)")
+
+        if is_direct:
+            goal_lower = goal.lower()
+            if "notepad" in goal_lower:
+                plan_steps = [PlanStep(step_id=1, action="launch_app", args={"name": "notepad"}, expected_outcome="Notepad launched in foreground", risk="low")]
+            elif "calc" in goal_lower:
+                plan_steps = [PlanStep(step_id=1, action="launch_app", args={"name": "calc"}, expected_outcome="Calculator launched in foreground", risk="low")]
+            elif "settings" in goal_lower:
+                plan_steps = [PlanStep(step_id=1, action="open_settings_uri", args={"uri": "ms-settings:"}, expected_outcome="Windows Settings opened", risk="low")]
+            else:
+                plan_steps = [PlanStep(step_id=1, action="launch_app", args={"name": goal.split()[-1]}, expected_outcome=f"Launched {goal}", risk="low")]
+            root_cause = "Direct User Task"
+            confidence = 1.0
+        else:
+            allowed_doc = get_allowed_actions_documentation()
+            diag_resp = self.agent_llm.diagnose(
+                goal=goal,
+                category=category,
+                evidence=evidence,
+                history=[],
+                image_bytes=ss,
+                allowed_actions_doc=allowed_doc,
+            )
+            plan_steps = diag_resp.plan
+            root_cause = diag_resp.root_cause_hypotheses[0].cause if diag_resp.root_cause_hypotheses else "System Diagnosis Complete"
+            confidence = diag_resp.root_cause_hypotheses[0].confidence if diag_resp.root_cause_hypotheses else 0.85
+
+        # Format into ExecutionSandbox DAG nodes
+        nodes = {}
+        for s in plan_steps:
+            nodes[f"Step_{s.step_id}"] = {
+                "capability": s.action,
+                "action_type": s.action,
+                "target": json.dumps(s.args) if isinstance(s.args, dict) else str(s.args),
+                "enabled": True,
+                "dependencies": [f"Step_{s.step_id - 1}"] if s.step_id > 1 else [],
+                "risk": s.risk,
+                "expected_outcome": s.expected_outcome,
+            }
+
+        risk_level = "High" if any(s.risk == "high" for s in plan_steps) else ("Moderate" if any(s.risk == "medium" for s in plan_steps) else "Low")
+
+        self.last_transparency = {
+            "original_request": goal,
+            "classified_intent": category,
+            "resolved_target": root_cause,
+            "current_pipeline": "Agentic Loop (Intake → Observe → Diagnose → Plan)",
+            "current_window": "Desktop",
+            "current_action": plan_steps[0].action if plan_steps else "None",
+            "execution_state": "PLANNED",
+            "verification_result": "READY",
+            "error_or_recovery_reason": "None",
+        }
+
+        return {
+            "success": True,
+            "analysis": {
+                "dag_dict": {"nodes": nodes},
+                "execution_time_sec": max(5, len(plan_steps) * 6),
+                "risk_level": risk_level,
+                "internet_required": any("network" in s.action or "browser" in s.action for s in plan_steps),
+                "login_required": False,
+                "required_apps": [s.action for s in plan_steps],
+                "required_permissions": [s.risk for s in plan_steps],
+            },
+            "diagnostic_summary": {
+                "root_cause": root_cause,
+                "confidence": confidence,
+                "is_healthy": len(plan_steps) == 0,
+                "explanation": f"Categorized as {category}. Machine telemetry analyzed by FixMate Agentic Loop.",
+                "evidence": [
+                    {"source": k, "status": "observed", "value": v}
+                    for k, v in list(evidence.items())[:6]
+                ],
+            },
+            "transparency": self.last_transparency,
+        }
+
+    def _run_agentic_loop(self):
+        """Execute the full agentic diagnose-and-fix loop."""
         try:
-            from agent_hud import get_hud
-            hud = get_hud()
-            hud._stop_callback = self.stop
-            hud.start()
-        except Exception:
-            pass
+            report = self.agent_loop.run(self.goal)
+            self._append_log(f"Agent Loop Finished with status: {report.status}")
+            if report.status == "RESOLVED":
+                self._append_log("Result: Workflow completed and verified successfully!")
+            elif report.status == "PARTIALLY_RESOLVED":
+                self._append_log(f"Result: Partially resolved. {report.user_recommendation}")
+            else:
+                self._append_log(f"Result: Needs your help. {report.user_recommendation}")
+        except Exception as e:
+            import traceback
+            self._append_log(f"Fatal error during agentic loop: {str(e)}")
+            traceback.print_exc()
+        finally:
+            self.running = False
+
+    def execute_dag(self, dag_dict: dict) -> bool:
+        if self.running:
+            return False
+            
+        self.running = True
+        self._append_log("Starting Execution from Sandbox approved DAG.")
+        self._thread = threading.Thread(target=self._run_from_sandbox_dag, args=(dag_dict,), daemon=True)
+        self._thread.start()
+        return True
+
+    def _run_from_sandbox_dag(self, dag_dict: dict):
+        try:
+            from agent.actions.registry import execute_action
+            nodes = dag_dict.get("nodes", {})
+            self._append_log(f"Executing {len(nodes)} approved task nodes...")
+            all_ok = True
+            for nid, node_data in nodes.items():
+                if not node_data.get("enabled", True):
+                    self._append_log(f"Skipping disabled node: {nid}")
+                    continue
+                action = node_data.get("capability") or node_data.get("action_type")
+                target = node_data.get("target", "{}")
+                try:
+                    args = json.loads(target) if target.startswith("{") else {"target": target}
+                except Exception:
+                    args = {"target": target}
+                
+                self._append_log(f"[ACT] Executing {nid}: {action} (args: {args})")
+                ok, out = execute_action(action, args)
+                if not ok:
+                    self._append_log(f"[ACT FAILED] {nid}: {out}")
+                    all_ok = False
+                else:
+                    self._append_log(f"[ACT SUCCESS] {nid}: {out[:120]}")
+
+            if all_ok:
+                self._append_log("Result: Workflow completed successfully!")
+            else:
+                self._append_log("Result: Workflow completed with errors.")
+        except Exception as e:
+            self._append_log(f"Fatal error during execution: {e}")
+        finally:
+            self.running = False
+
+    def pause(self) -> bool:
+        self._append_log("Pausing agent...")
+        return self.manager.pause()
+
+    def resume(self) -> bool:
+        self._append_log("Resuming agent...")
+        return self.manager.resume()
 
     def stop(self):
+        self._append_log("Stopping Vision Agent...")
         self.running = False
-        self._log("🛑 Vision Agent stopped.")
+        self._decision_stop_event.set()
+        self.freefall.stop_active_task()
+        return self.manager.stop()
+
+    def cancel(self):
+        self._append_log("Cancelling workflow...")
+        self.running = False
+        self._decision_stop_event.set()
+        self.freefall.stop_active_task()
+        return self.manager.cancel()
+
+    def freefall_preview(self, goal: str, private_app: str = None, fake: bool = None) -> Dict[str, Any]:
+        """Understand problem/goal via real Gemini API, then run Freefall dry-run preview."""
+        self.goal = goal
+        self._append_log(f"[Freefall] Starting Gemini problem-understanding + dry-run preview: {goal}")
+        gemini_plan: Dict[str, Any] = {}
+        compiled_goal = goal
         try:
-            from agent_hud import get_hud
-            get_hud().stop()
-        except Exception:
-            pass
+            gemini_plan = self.decision_engine.understand_and_plan(
+                goal,
+                include_screenshot=False,
+                log_callback=self._append_log,
+            )
+            compiled_goal = gemini_plan.get("freefall_compiled_goal") or goal
+        except Exception as exc:
+            self._append_log(f"[Gemini Planner] Fallback to raw instruction ({exc})")
+
+        # If H1 is a deterministic SAFE_FIX_COMMAND, we don't need Freefall dry-run to preview it
+        hyps = (gemini_plan or {}).get("hypotheses") or []
+        first_exec_type = str(hyps[0].get("execution_type", "")).upper() if hyps else ""
+        if first_exec_type == "SAFE_FIX_COMMAND":
+            steps_summary = " → ".join(
+                f"{h.get('id')}: {h.get('title')}" + (f" (`{h.get('fix_command')}`)" if h.get("fix_command") else "")
+                for h in hyps[:4]
+            )
+            summary = f"[{gemini_plan.get('input_type', 'PLAN')}] {gemini_plan.get('understood_problem', '')} | Plan: {steps_summary}"
+            return {"success": True, "summary": summary, "details": {"gemini_plan": gemini_plan, "mode": "hybrid-safe-fix"}}
+
+        ok, summary, details = self.freefall.preview_plan(
+            instruction=compiled_goal,
+            private_app=private_app,
+            fake=fake,
+            log_callback=self._append_log,
+        )
+        details = dict(details or {})
+        if gemini_plan:
+            details["gemini_plan"] = gemini_plan
+            entry_target = (gemini_plan.get("initial_entry_action") or {}).get("target") or ""
+            prefix = f"[{gemini_plan.get('input_type', 'PLAN')}] {gemini_plan.get('understood_problem', '')}"
+            if entry_target:
+                prefix += f" | Entry: {entry_target}"
+            if not ok and hyps:
+                # Gemini produced a valid multi-hypothesis plan even though Freefall's dry-run
+                # couldn't see the target window yet (e.g. covered by FixMate UI).
+                steps_summary = " → ".join(f"{h.get('id')}: {h.get('title')}" for h in hyps[:4])
+                return {
+                    "success": True,
+                    "summary": f"{prefix} | Ready Plan: {steps_summary}",
+                    "details": details,
+                }
+            summary = f"{prefix} → {summary}"
+        return {"success": ok, "summary": summary, "details": details}
+
+    def freefall_execute(
+        self,
+        goal: str,
+        mode: str = "dry-run",
+        private_app: str = None,
+        fake: bool = None,
+    ) -> Dict[str, Any]:
+        """Execute a user-approved visual fix via Gemini Decision-Based Movement Loop + Freefall."""
+        self.goal = goal
+        self.running = True
+        self._decision_stop_event.clear()
+        try:
+            ok, summary, details = self.decision_engine.execute_decision_loop(
+                user_input=goal,
+                freefall_bridge=self.freefall,
+                mode=mode,
+                private_app=private_app,
+                fake=fake,
+                max_steps=10,
+                stop_event=self._decision_stop_event,
+                log_callback=self._append_log,
+            )
+            return {"success": ok, "summary": summary, "details": details}
+        finally:
+            self.running = False
+
+    def skip_step(self):
+        self._append_log("Skipping current step...")
+        return self.manager.skip_current_step()
+
+    def retry_step(self):
+        self._append_log("Retrying current step...")
+        return self.manager.retry_current_step()
+
+    def edit_prompt(self, new_prompt: str):
+        self.goal = new_prompt
+        self._append_log(f"Modifying goal prompt to: {new_prompt}")
+        return self.manager.edit_prompt(new_prompt)
+
+    def inject_instruction(self, instruction: str):
+        self._append_log(f"Injecting live instruction: {instruction}")
+        return self.manager.inject_instruction(instruction)
+
+    def process_voice_command(self, command: str):
+        return self.manager.process_voice_command(command)
 
     def get_status(self) -> Dict[str, Any]:
-        return {
+        control_state = self.manager.get_full_control_state()
+        ws_dict = asdict(self.memory_manager.world_state)
+        for k, v in ws_dict.items():
+            if isinstance(v, set):
+                ws_dict[k] = list(v)
+
+        control_state.update({
             "running": self.running,
             "goal": self.goal,
             "log": list(self.log),
-            "world_state": self.state_manager.to_dict(),
+            "world_state_summary": ws_dict,
             "frame": self.current_frame_b64,
-        }
+            "transparency": dict(self.last_transparency),
+            "freefall": self.freefall.is_available(),
+        })
+        return control_state
 
-    def _log(self, msg: str):
-        self.log.append(msg)
-        try:
-            from agent_hud import get_hud
-            get_hud().push(msg)
-        except Exception:
-            pass
-
-    def _capture_frame(self):
-        img = None
-        try:
-            img = ImageGrab.grab()
-        except Exception:
-            pass
-        if img is None:
-            try:
-                img = ImageGrab.grab(all_screens=True)
-            except Exception:
-                pass
-        if img is None:
-            img = Image.new("RGB", (800, 450), color=(15, 20, 28))
-            cv_img = np.array(img)[:, :, ::-1].copy()
-            cv2.putText(cv_img, "VISION AGENT ACTIVE", (30, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 230, 180), 2)
-            buf = io.BytesIO()
-            Image.fromarray(cv_img[:, :, ::-1]).save(buf, format="JPEG", quality=60)
-            return base64.b64encode(buf.getvalue()).decode(), img
-
-        cv_img = np.array(img.convert("RGB"))[:, :, ::-1].copy()
-        gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
-        thresh = cv2.adaptiveThreshold(
-            cv2.GaussianBlur(gray, (5, 5), 0), 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2
-        )
-        contours, _ = cv2.findContours(
-            cv2.dilate(thresh, np.ones((5, 5), np.uint8), iterations=1), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
-        centroids = [
-            (x + w // 2, y + h // 2)
-            for x, y, w, h in [cv2.boundingRect(c) for c in contours]
-            if 15 < w < img.width / 2 and 10 < h < img.height / 2
-        ]
-        stable_elements = self.tracker.update(centroids)
-        self._som_mapping = stable_elements
-        for eid, (cx, cy) in stable_elements.items():
-            cv2.rectangle(cv_img, (cx - 10, cy - 10), (cx + 10, cy + 10), (0, 0, 255), 2)
-            cv2.putText(cv_img, str(eid), (cx - 5, cy - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-        buf = io.BytesIO()
-        Image.fromarray(cv_img[:, :, ::-1]).resize((int(img.width * 0.5), int(img.height * 0.5))).save(
-            buf, format="JPEG", quality=60
-        )
-        return base64.b64encode(buf.getvalue()).decode(), img
-
-    def _verify_step(self, step: Dict[str, Any], exec_success: bool = True) -> bool:
-        ver = step.get("verification", {})
-        vtype = ver.get("type")
-        if vtype == "ALWAYS_TRUE":
-            return True
-        if vtype == "WINDOW_OPEN":
-            wtitle = ver.get("target") or ver.get("window_title") or ""
-            if WindowDetector.is_window_open(wtitle):
-                return True
-            return exec_success
-        if vtype == "URL_OR_WINDOW":
-            target = ver.get("target", "")
-            if "gmail" in target and self.state_manager.gmail_open:
-                return True
-            if WindowDetector.is_window_open(target):
-                return True
-            return exec_success
-        if vtype == "STATE_CHECK":
-            key = ver.get("key", "")
-            return getattr(self.state_manager, key, False)
-        return True
-
-    def _control_loop(self):
-        # 1. Gemini Client Initialization
-        try:
-            from google import genai
-            if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
-                api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-                self._gemini_client = genai.Client(api_key=api_key)
-            else:
-                self._gemini_client = None
-        except Exception as e:
-            self._gemini_client = None
-            self._log(f"⚠️ Gemini client notice: {e}")
-
-        if not self._gemini_client:
-            self._log("❌ Execution Rejected: No Gemini client configured.")
-            self.running = False
-            return
-
-        self._log("🧠 Vision Loop Started. Processing goal...")
-        step_count = 0
-        MAX_STEPS = 15
-
-        while self.running and step_count < MAX_STEPS:
-            step_count += 1
-            with self.execution_lock:
-                self._log(f"▶️ [Step {step_count}] Analyzing screen...")
-                b64, raw_img = self._capture_frame()
-                self.current_frame_b64 = b64
-
-                image_bytes = base64.b64decode(b64)
-                
-                prompt = (
-                    f"Goal: {self.goal}\n"
-                    "Analyze the screenshot. Bounding boxes with IDs are drawn on interactive elements. "
-                    "Decide the next action to take to achieve the goal.\n"
-                    "Output a valid JSON object ONLY with the following format:\n"
-                    "{\n"
-                    '  "thought": "your reasoning",\n'
-                    '  "action": "CLICK_ID" | "TYPE_TEXT" | "PRESS_KEY" | "DONE",\n'
-                    '  "id": <element_id_if_click>,\n'
-                    '  "text": "<text_to_type>",\n'
-                    '  "key": "<key_to_press>"\n'
-                    "}"
-                )
-
-                try:
-                    image_part = Image.open(io.BytesIO(image_bytes))
-                    response = self._gemini_client.models.generate_content(
-                        model=_GEMINI_MODEL,
-                        contents=[prompt, image_part],
-                        config={"response_mime_type": "application/json", "temperature": 0.2}
-                    )
-                    text = (response.text or "").strip()
-                    if text.startswith("```"):
-                        lines = text.splitlines()
-                        if lines[0].startswith("```"): lines = lines[1:]
-                        if lines and lines[-1].startswith("```"): lines = lines[:-1]
-                        text = "\n".join(lines).strip()
-                    
-                    decision = json.loads(text)
-                except Exception as e:
-                    self._log(f"❌ LLM error: {e}")
-                    time.sleep(2)
-                    continue
-
-                self._log(f"💡 Thought: {decision.get('thought', '')}")
-                act = decision.get("action", "")
-
-                if act == "DONE":
-                    self._log("✅ Goal accomplished!")
-                    break
-
-                target_action = {}
-                if act == "CLICK_ID":
-                    target_action = {"type": "CLICK_ID", "id": decision.get("id")}
-                elif act == "TYPE_TEXT":
-                    target_action = {"type": "TYPE_TEXT", "text": decision.get("text")}
-                elif act == "PRESS_KEY":
-                    target_action = {"type": "PRESS_KEY", "key": decision.get("key")}
-                elif act == "LAUNCH_APP":
-                    target_action = {"type": "LAUNCH_APP", "app": decision.get("app")}
-
-                if target_action:
-                    success, msg = TargetRouter.execute(target_action, self.state_manager, self._som_mapping)
-                    self._log(f"  └ Exec: {msg}")
-                
-                time.sleep(1.5)
-
-        if step_count >= MAX_STEPS:
-            self._log("⚠️ Max steps reached. Stopping.")
-            
-        self._log("🏁 Autonomous Execution Complete.")
-        self.running = False
-        try:
-            from agent_hud import get_hud
-            get_hud().stop()
-        except Exception:
-            pass
-
-
-vision_agent = VisionAgent()
+# Global singleton instance
+vision_agent = VisionAgentFacade()

@@ -1,0 +1,694 @@
+{
+  "timestamp": "2026-11-08T07:30:24+0530",
+  "platform": "win32",
+  "read_only_tests": {
+    "TEST_1_INFORMATION_REQUEST": {
+      "user_request": "What is RAM?",
+      "predicted_intent": "INFORMATION_REQUEST",
+      "resolved_target": "Knowledge Base (Read-Only)",
+      "selected_capability": "None (Information Responder)",
+      "execution_trace": {
+        "original_request": "What is RAM?",
+        "classified_intent": "INFORMATION_REQUEST",
+        "resolved_target": "Knowledge Base (Read-Only)",
+        "current_pipeline": "RequestClassifier \u2192 Information Responder (No System Actions)",
+        "current_window": "Desktop / None Observed",
+        "current_action": "None (Information Request Only)",
+        "execution_state": "ANSWERED_READ_ONLY",
+        "verification_result": "NOT_EXECUTED",
+        "error_or_recovery_reason": ""
+      },
+      "actual_system_observation": {
+        "answer": "RAM (Random Access Memory) is your computer's high-speed volatile working memory. It temporarily stores data and machine code currently being used by the operating system and active applications so the CPU can access them rapidly without reading from slower disk storage.",
+        "executed_actions": [],
+        "foreground_before": null,
+        "foreground_after": null
+      },
+      "verification_outcome": "PASS",
+      "error_details": "",
+      "screenshot": null,
+      "execution_duration_sec": 0.002
+    },
+    "TEST_8_WIFI_DIAGNOSTICS": {
+      "user_request": "My Wi-Fi is not working.",
+      "predicted_intent": "PROBLEM_DIAGNOSIS",
+      "resolved_target": "NETWORK: NETWORK baseline state verified",
+      "selected_capability": "CognitiveOrchestrator -> EvidenceCollector -> RemediationPlanner (Dry/Planned Only)",
+      "execution_trace": {
+        "original_request": "My Wi-Fi is not working.",
+        "classified_intent": "PROBLEM_DIAGNOSIS",
+        "resolved_target": "NETWORK: NETWORK baseline state verified",
+        "current_pipeline": "CognitiveOrchestrator \u2192 EvidenceCollector \u2192 RootCause \u2192 RemediationPlanner",
+        "current_window": "Desktop / None Observed",
+        "current_action": "sc query winmgmt",
+        "execution_state": "PLANNED",
+        "verification_result": "NOT_EXECUTED",
+        "error_or_recovery_reason": ""
+      },
+      "actual_system_observation": {
+        "diagnostic_summary": {
+          "problem_id": "prob_1794103274463",
+          "request_text": "My Wi-Fi is not working.",
+          "classification": {
+            "request_type": "PROBLEM",
+            "route_category": "PROBLEM_DIAGNOSIS",
+            "resolved_target": "",
+            "confidence": 0.98,
+            "reasoning": "Request reports a system malfunction, performance degradation, or failure symptom requiring diagnosis.",
+            "is_problem": true,
+            "is_actionable": true,
+            "sub_requests": []
+          },
+          "domain": "NETWORK",
+          "hypotheses": [
+            {
+              "hypothesis_id": "H1_NET",
+              "domain": "NETWORK",
+              "cause": "WiFi adapter disabled or missing link",
+              "required_test": "CHECK_ADAPTER",
+              "probability": 0.3,
+              "status": "REJECTED",
+              "supporting_count": 0,
+              "contradicting_count": 1
+            },
+            {
+              "hypothesis_id": "H2_NET",
+              "domain": "NETWORK",
+              "cause": "Not connected to WiFi SSID or carrier disconnected",
+              "required_test": "CHECK_CONNECTION",
+              "probability": 0.4,
+              "status": "REJECTED",
+              "supporting_count": 0,
+              "contradicting_count": 1
+            },
+            {
+              "hypothesis_id": "H3_NET",
+              "domain": "NETWORK",
+              "cause": "DHCP / IP configuration failure (no valid IPv4)",
+              "required_test": "CHECK_IP",
+              "probability": 0.5,
+              "status": "REJECTED",
+              "supporting_count": 0,
+              "contradicting_count": 1
+            },
+            {
+              "hypothesis_id": "H4_NET",
+              "domain": "NETWORK",
+              "cause": "Default gateway unreachable",
+              "required_test": "CHECK_GATEWAY",
+              "probability": 0.5,
+              "status": "REJECTED",
+              "supporting_count": 0,
+              "contradicting_count": 1
+            },
+            {
+              "hypothesis_id": "H5_NET",
+              "domain": "NETWORK",
+              "cause": "DNS name resolution failure",
+              "required_test": "CHECK_DNS",
+              "probability": 0.6,
+              "status": "REJECTED",
+              "supporting_count": 0,
+              "contradicting_count": 1
+            },
+            {
+              "hypothesis_id": "H6_NET",
+              "domain": "NETWORK",
+              "cause": "External WAN internet routing unreachable",
+              "required_test": "CHECK_INTERNET",
+              "probability": 0.7,
+              "status": "REJECTED",
+              "supporting_count": 0,
+              "contradicting_count": 1
+            }
+          ],
+          "evidence": [
+            {
+              "evidence_id": "ev_dt_1_1794103274469",
+              "source": "CHECK_ADAPTER:psutil.net_if_stats",
+              "evidence_type": "NETWORK",
+              "value": {
+                "adapters": {
+                  "Bluetooth Network Connection": {
+                    "is_up": false,
+                    "speed_mbps": 3,
+                    "mtu": 1500,
+                    "is_loopback": false
+                  },
+                  "Ethernet": {
+                    "is_up": false,
+                    "speed_mbps": 0,
+                    "mtu": 1500,
+                    "is_loopback": false
+                  },
+                  "Ethernet 3": {
+                    "is_up": true,
+                    "speed_mbps": 1000,
+                    "mtu": 1500,
+                    "is_loopback": false
+                  },
+                  "Loopback Pseudo-Interface 1": {
+                    "is_up": true,
+                    "speed_mbps": 1073,
+                    "mtu": 1500,
+                    "is_loopback": true
+                  },
+                  "Local Area Connection": {
+                    "is_up": false,
+                    "speed_mbps": 1000,
+                    "mtu": 1500,
+                    "is_loopback": false
+                  },
+                  "Wi-Fi": {
+                    "is_up": true,
+                    "speed_mbps": 144,
+                    "mtu": 1500,
+                    "is_loopback": false
+                  },
+                  "Local Area Connection* 1": {
+                    "is_up": false,
+                    "speed_mbps": 0,
+                    "mtu": 1500,
+                    "is_loopback": false
+                  },
+                  "Local Area Connection* 2": {
+                    "is_up": false,
+                    "speed_mbps": 0,
+                    "mtu": 1500,
+                    "is_loopback": false
+                  }
+                },
+                "has_active_adapter": true
+              },
+              "timestamp": 1794103274.4907253,
+              "confidence": 1.0,
+              "observed_or_inferred": "OBSERVED",
+              "provider": "psutil",
+              "raw_data": null
+            },
+            {
+              "evidence_id": "ev_dt_2_1794103274490",
+              "source": "CHECK_CONNECTION:os_network_link",
+              "evidence_type": "NETWORK",
+              "value": {
+                "connected_interfaces": [
+                  "Ethernet 3",
+                  "Wi-Fi"
+                ],
+                "is_connected": true
+              },
+              "timestamp": 1794103274.5115974,
+              "confidence": 1.0,
+              "observed_or_inferred": "OBSERVED",
+              "provider": "psutil",
+              "raw_data": null
+            },
+            {
+              "evidence_id": "ev_dt_3_1794103274511",
+              "source": "CHECK_IP:psutil.net_if_addrs",
+              "evidence_type": "NETWORK",
+              "value": {
+                "ip_addresses": {
+                  "Ethernet 3": [
+                    "169.254.32.244"
+                  ],
+                  "Local Area Connection": [
+                    "169.254.134.132"
+                  ],
+                  "Local Area Connection* 1": [
+                    "169.254.51.104"
+                  ],
+                  "Local Area Connection* 2": [
+                    "169.254.5.108"
+                  ],
+                  "Wi-Fi": [
+                    "10.123.32.51"
+                  ],
+                  "Bluetooth Network Connection": [
+                    "169.254.119.52"
+                  ],
+                  "Ethernet": [
+                    "169.254.175.192"
+                  ]
+                },
+                "has_valid_ipv4": true
+              },
+              "timestamp": 1794103274.5230987,
+              "confidence": 1.0,
+              "observed_or_inferred": "OBSERVED",
+              "provider": "psutil",
+              "raw_data": null
+            },
+            {
+              "evidence_id": "ev_dt_4_1794103274523",
+              "source": "CHECK_GATEWAY:socket.connect_gateway",
+              "evidence_type": "NETWORK",
+              "value": {
+                "gateway_reachable": true,
+                "routed_interface_ip": "10.123.32.51"
+              },
+              "timestamp": 1794103274.5230987,
+              "confidence": 1.0,
+              "observed_or_inferred": "OBSERVED",
+              "provider": "socket",
+              "raw_data": null
+            },
+            {
+              "evidence_id": "ev_dt_5_1794103274523",
+              "source": "CHECK_DNS:socket.gethostbyname",
+              "evidence_type": "NETWORK",
+              "value": {
+                "dns_working": true,
+                "dns_resolution_ok": true,
+                "resolved_sample": "8.8.4.4"
+              },
+              "timestamp": 1794103274.5276103,
+              "confidence": 1.0,
+              "observed_or_inferred": "OBSERVED",
+              "provider": "socket",
+              "raw_data": null
+            },
+            {
+              "evidence_id": "ev_dt_6_1794103274527",
+              "source": "CHECK_INTERNET:socket.create_connection_wan",
+              "evidence_type": "NETWORK",
+              "value": {
+                "internet_reachable": true,
+                "wan_reachable": true
+              },
+              "timestamp": 1794103274.548485,
+              "confidence": 1.0,
+              "observed_or_inferred": "OBSERVED",
+              "provider": "socket",
+              "raw_data": null
+            },
+            {
+              "evidence_id": "ev_dt_7_1794103274548",
+              "source": "diagnostic_analysis",
+              "evidence_type": "SYSTEM",
+              "value": {
+                "task": "ANALYZE",
+                "status": "COMPLETED"
+              },
+              "timestamp": 1794103274.548485,
+              "confidence": 1.0,
+              "observed_or_inferred": "OBSERVED",
+              "provider": "deterministic_engine",
+              "raw_data": null
+            }
+          ],
+          "evidence_count": 7,
+          "confirmed_root_causes": [
+            "NETWORK baseline state verified"
+          ],
+          "refuted_hypotheses": [
+            "Not connected to WiFi SSID or carrier disconnected",
+            "WiFi adapter disabled or missing link",
+            "DHCP / IP configuration failure (no valid IPv4)",
+            "Default gateway unreachable",
+            "DNS name resolution failure",
+            "External WAN internet routing unreachable"
+          ],
+          "has_remediation_plan": true,
+          "remediation_plan": {
+            "plan_id": "rem_1794103274548",
+            "problem_id": "prob_1794103274463",
+            "domain": "NETWORK",
+            "root_causes": [
+              "NETWORK baseline state verified"
+            ],
+            "contract_count": 1,
+            "node_ids": [
+              "RepairNode_1"
+            ]
+          },
+          "cognitive_states": [
+            "UNDERSTAND",
+            "CLASSIFY",
+            "CONTEXTUALIZE",
+            "OBSERVE",
+            "GENERATE_HYPOTHESES",
+            "TEST_HYPOTHESIS",
+            "COLLECT_EVIDENCE",
+            "ANALYZE",
+            "IDENTIFY_ROOT_CAUSE",
+            "PLAN_REPAIR",
+            "COMPLETE"
+          ],
+          "timeline_stages": [
+            "UNDERSTAND",
+            "OBSERVE",
+            "REASON",
+            "DECIDE",
+            "EXECUTE",
+            "VERIFY",
+            "REPORT"
+          ],
+          "success": true,
+          "summary": "Isolated 1 root cause(s) via 7 evidence observations."
+        },
+        "live_adapter_probe": {
+          "any_up": true,
+          "adapters": {
+            "Bluetooth Network Connection": {
+              "is_up": false,
+              "speed": 3,
+              "ips": [
+                "169.254.119.52"
+              ]
+            },
+            "Ethernet": {
+              "is_up": false,
+              "speed": 0,
+              "ips": [
+                "169.254.175.192"
+              ]
+            },
+            "Ethernet 3": {
+              "is_up": true,
+              "speed": 1000,
+              "ips": [
+                "169.254.32.244"
+              ]
+            },
+            "Local Area Connection": {
+              "is_up": false,
+              "speed": 1000,
+              "ips": [
+                "169.254.134.132"
+              ]
+            },
+            "Wi-Fi": {
+              "is_up": true,
+              "speed": 144,
+              "ips": [
+                "10.123.32.51"
+              ]
+            },
+            "Local Area Connection* 1": {
+              "is_up": false,
+              "speed": 0,
+              "ips": [
+                "169.254.51.104"
+              ]
+            },
+            "Local Area Connection* 2": {
+              "is_up": false,
+              "speed": 0,
+              "ips": [
+                "169.254.5.108"
+              ]
+            }
+          },
+          "error": null
+        },
+        "live_dns_probe": {
+          "dns_ok": true,
+          "resolved_ip": "104.20.23.154",
+          "error": null
+        },
+        "proposed_solutions": [
+          {
+            "id": 0,
+            "command": "sc query winmgmt",
+            "description": "Verify Windows Management Instrumentation service health",
+            "source": "cognitive_diagnostics",
+            "confidence": "high",
+            "success_rate": 90,
+            "requires_approval": false
+          }
+        ],
+        "repairs_executed": false,
+        "saved_incident_id": 1,
+        "recent_incidents_count": 1
+      },
+      "verification_outcome": "PASS",
+      "error_details": "",
+      "screenshot": null,
+      "execution_duration_sec": 0.333
+    }
+  },
+  "gui_tests": {
+    "TEST_2_OPEN_NOTEPAD": {
+      "user_request": "Open Notepad",
+      "predicted_intent": "DIRECT_COMPUTER_TASK",
+      "resolved_target": "Notepad",
+      "selected_capability": "OpenApplication",
+      "execution_trace": {
+        "original_request": "Open Notepad",
+        "classified_intent": "DIRECT_COMPUTER_TASK",
+        "resolved_target": "Notepad",
+        "current_pipeline": "SemanticParser \u2192 DestinationClassifier \u2192 TaskGraphBuilder \u2192 ExecutionFSM",
+        "current_window": "Desktop / None Observed",
+        "current_action": "OpenApplication(Notepad)",
+        "execution_state": "COMPLETED",
+        "verification_result": "PASS",
+        "error_or_recovery_reason": ""
+      },
+      "actual_system_observation": {
+        "notepad_window": {
+          "hwnd": 919138,
+          "pid": 12876,
+          "process_name": "notepad.exe",
+          "title": "*Non-TechOrganizer Akash - Notepad",
+          "is_visible": true,
+          "is_foreground": false
+        },
+        "foreground_window": null,
+        "foreground_confirmed": false
+      },
+      "verification_outcome": "FAIL",
+      "error_details": "",
+      "screenshot": "ERROR: screen grab failed",
+      "execution_duration_sec": 6.977
+    },
+    "TEST_3_OPEN_AND_TYPE": {
+      "user_request": "Open Notepad and type FixMate AI Hackathon Test",
+      "predicted_intent": "DIRECT_COMPUTER_TASK",
+      "resolved_target": "Notepad",
+      "selected_capability": "OpenApplication -> TypeText",
+      "execution_trace": {
+        "original_request": "Open Notepad and type FixMate AI Hackathon Test",
+        "classified_intent": "DIRECT_COMPUTER_TASK",
+        "resolved_target": "Notepad",
+        "current_pipeline": "SemanticParser \u2192 DestinationClassifier \u2192 TaskGraphBuilder \u2192 ExecutionFSM",
+        "current_window": "Desktop / None Observed",
+        "current_action": "OpenApplication(Notepad) \u2192 TypeText(Notepad)",
+        "execution_state": "FAILED",
+        "verification_result": "FAIL",
+        "error_or_recovery_reason": "[FOCUS_NOT_CONFIRMED] Foreground activation failed for 'Notepad' (HWND=919138). Active foreground window is None."
+      },
+      "actual_system_observation": {
+        "notepad_window": {
+          "hwnd": 919138,
+          "pid": 12876,
+          "process_name": "notepad.exe",
+          "title": "*Non-TechOrganizer Akash - Notepad",
+          "is_visible": true,
+          "is_foreground": false
+        },
+        "foreground_window": null,
+        "win32_edit_text_observed": "Non Client Input Sink Window | Non-Tech:Organizer Akash\r\nDisciplinary(protocol):\r\nVideography:\r\nPhotography:\r\nEditing:\r\nDrafting&Permissions:\r\nFloor Managers:\r\n\r\n\r\nTech:Rohith\r\nWeb Development:\r\nCTF Room Management:\r\nRegistration Management: \r\nLeaderboard:\r\n\r\n",
+        "router_execution_state": "FAILED"
+      },
+      "verification_outcome": "FAIL",
+      "error_details": "[FOCUS_NOT_CONFIRMED] Foreground activation failed for 'Notepad' (HWND=919138). Active foreground window is None.",
+      "screenshot": "ERROR: screen grab failed",
+      "execution_duration_sec": 4.505
+    },
+    "DEMO_SECONDARY_NOTEPAD_TASK": {
+      "user_request": "Open Notepad and type: FixMate AI successfully controlled this task.",
+      "predicted_intent": "DIRECT_COMPUTER_TASK",
+      "resolved_target": "Notepad",
+      "selected_capability": "OpenApplication -> TypeText",
+      "execution_trace": {
+        "original_request": "Open Notepad and type: FixMate AI successfully controlled this task.",
+        "classified_intent": "DIRECT_COMPUTER_TASK",
+        "resolved_target": "Notepad",
+        "current_pipeline": "SemanticParser \u2192 DestinationClassifier \u2192 TaskGraphBuilder \u2192 ExecutionFSM",
+        "current_window": "Desktop / None Observed",
+        "current_action": "OpenApplication(Notepad) \u2192 TypeText(Notepad)",
+        "execution_state": "FAILED",
+        "verification_result": "FAIL",
+        "error_or_recovery_reason": "[FOCUS_NOT_CONFIRMED] Foreground activation failed for 'Notepad' (HWND=919138). Active foreground window is None."
+      },
+      "actual_system_observation": {
+        "notepad_window": {
+          "hwnd": 919138,
+          "pid": 12876,
+          "process_name": "notepad.exe",
+          "title": "*Non-TechOrganizer Akash - Notepad",
+          "is_visible": true,
+          "is_foreground": false
+        },
+        "foreground_window": null,
+        "win32_edit_text_observed": "Non Client Input Sink Window | Non-Tech:Organizer Akash\r\nDisciplinary(protocol):\r\nVideography:\r\nPhotography:\r\nEditing:\r\nDrafting&Permissions:\r\nFloor Managers:\r\n\r\n\r\nTech:Rohith\r\nWeb Development:\r\nCTF Room Management:\r\nRegistration Management: \r\nLeaderboard:\r\n\r\n",
+        "router_execution_state": "FAILED"
+      },
+      "verification_outcome": "FAIL",
+      "error_details": "[FOCUS_NOT_CONFIRMED] Foreground activation failed for 'Notepad' (HWND=919138). Active foreground window is None.",
+      "screenshot": "ERROR: screen grab failed",
+      "execution_duration_sec": 4.174
+    },
+    "TEST_4_OPEN_CALCULATOR": {
+      "user_request": "Open Calculator",
+      "predicted_intent": "DIRECT_COMPUTER_TASK",
+      "resolved_target": "Calculator",
+      "selected_capability": "OpenApplication",
+      "execution_trace": {
+        "original_request": "Open Calculator",
+        "classified_intent": "DIRECT_COMPUTER_TASK",
+        "resolved_target": "Calculator",
+        "current_pipeline": "SemanticParser \u2192 DestinationClassifier \u2192 TaskGraphBuilder \u2192 ExecutionFSM",
+        "current_window": "Desktop / None Observed",
+        "current_action": "OpenApplication(Calculator)",
+        "execution_state": "COMPLETED",
+        "verification_result": "PASS",
+        "error_or_recovery_reason": ""
+      },
+      "actual_system_observation": {
+        "calculator_window": null,
+        "foreground_window": null
+      },
+      "verification_outcome": "FAIL",
+      "error_details": "",
+      "screenshot": "ERROR: screen grab failed",
+      "execution_duration_sec": 5.747
+    },
+    "TEST_5_WINDOWS_SETTINGS": {
+      "user_request": "Open Display Settings",
+      "predicted_intent": "WINDOWS_NAVIGATION",
+      "resolved_target": "ms-settings:display",
+      "selected_capability": "NavigateWindowsSettings",
+      "execution_trace": {
+        "original_request": "Open Display Settings",
+        "classified_intent": "WINDOWS_NAVIGATION",
+        "resolved_target": "ms-settings:display",
+        "current_pipeline": "RequestClassifier \u2192 WindowsSettingsResolver \u2192 NavigateWindowsSettings",
+        "current_window": "Desktop / None Observed",
+        "current_action": "NavigateWindowsSettings (ms-settings:display)",
+        "execution_state": "FAILED",
+        "verification_result": "FAIL",
+        "error_or_recovery_reason": "Settings navigation verification failed"
+      },
+      "actual_system_observation": {
+        "resolved_uri": "ms-settings:display",
+        "settings_window": null,
+        "foreground_window": null
+      },
+      "verification_outcome": "FAIL",
+      "error_details": "Settings navigation verification failed",
+      "screenshot": "ERROR: screen grab failed",
+      "execution_duration_sec": 5.707
+    },
+    "TEST_6_CONTROL_PANEL": {
+      "user_request": "Open Control Panel",
+      "predicted_intent": "WINDOWS_NAVIGATION",
+      "resolved_target": "control panel",
+      "selected_capability": "NavigateWindowsSettings (control panel)",
+      "execution_trace": {
+        "original_request": "Open Control Panel",
+        "classified_intent": "WINDOWS_NAVIGATION",
+        "resolved_target": "control panel",
+        "current_pipeline": "RequestClassifier \u2192 WindowsSettingsResolver \u2192 NavigateWindowsSettings",
+        "current_window": "Desktop / None Observed",
+        "current_action": "NavigateWindowsSettings (control panel)",
+        "execution_state": "FAILED",
+        "verification_result": "FAIL",
+        "error_or_recovery_reason": "Settings navigation verification failed"
+      },
+      "actual_system_observation": {
+        "control_panel_window": null,
+        "foreground_window": null,
+        "all_visible_titles": []
+      },
+      "verification_outcome": "FAIL",
+      "error_details": "Settings navigation verification failed",
+      "screenshot": "ERROR: screen grab failed",
+      "execution_duration_sec": 17.658
+    },
+    "TEST_7_BROWSER_NAVIGATION": {
+      "user_request": "Open example.com",
+      "predicted_intent": "BROWSER_NAVIGATION",
+      "resolved_target": "https://example.com",
+      "selected_capability": "NavigateURL",
+      "execution_trace": {
+        "original_request": "Open example.com",
+        "classified_intent": "BROWSER_NAVIGATION",
+        "resolved_target": "https://example.com",
+        "current_pipeline": "RequestClassifier \u2192 DestinationClassifier \u2192 URLResolver \u2192 NavigateURL",
+        "current_window": "Desktop / None Observed",
+        "current_action": "NavigateURL (https://example.com)",
+        "execution_state": "COMPLETED",
+        "verification_result": "PASS",
+        "error_or_recovery_reason": ""
+      },
+      "actual_system_observation": {
+        "browser_windows_detected": [
+          {
+            "hwnd": 1507820,
+            "pid": 29584,
+            "process_name": "firefox.exe",
+            "title": "Example Domain \u2014 Original profile \u2014 Mozilla Firefox",
+            "is_visible": true,
+            "is_foreground": false
+          }
+        ],
+        "foreground_window": null,
+        "example_domain_in_window_title": true
+      },
+      "verification_outcome": "PASS",
+      "error_details": "",
+      "screenshot": "ERROR: screen grab failed",
+      "execution_duration_sec": 4.946
+    }
+  },
+  "failure_tests": {
+    "F1_LLM_AUTH_FAILURE_401": {
+      "returned_element": null,
+      "error_code": "SCREENSHOT_FAILED",
+      "error_message": "Screenshot capture failed: screen grab failed",
+      "safe_stop": false
+    },
+    "F2_VISION_API_UNAVAILABLE": {
+      "returned_element": null,
+      "error_code": "VISION_PROVIDER_UNAVAILABLE",
+      "error_message": "UIA did not match control and no online vision provider is configured.",
+      "safe_stop": true
+    },
+    "F3_WRONG_FOREGROUND_WINDOW": {
+      "executed": false,
+      "error_code": "FOCUS_NOT_CONFIRMED",
+      "error_message": "Target window 'NonExistentAppWindow_99999' not found.",
+      "safe_stop": true
+    },
+    "F4_WINDOW_CLOSES_DURING_EXECUTION": {
+      "hwnd_valid": false,
+      "request_foreground_result": false,
+      "safe_stop": true
+    },
+    "F5_INVALID_UI_ELEMENT_COORDS": {
+      "valid": false,
+      "rejection_reason": "Coordinates (-50, 99999) out of screen bounds (1920x1080)",
+      "safe_stop": true
+    },
+    "F6_UIA_CANNOT_LOCATE_TARGET": {
+      "returned_element": null,
+      "safe_stop": true
+    },
+    "F7_USER_CANCELS_EXECUTION": {
+      "cancelled_cleanly": true,
+      "safe_stop": true
+    },
+    "F8_DUPLICATE_ACTION_REQUEST": {
+      "first_lock_acquired": true,
+      "concurrent_duplicate_lock_acquired": false,
+      "safe_stop": true
+    },
+    "F9_CAPABILITY_UNSUPPORTED": {
+      "route_category": "CLARIFICATION_REQUIRED",
+      "clarification_required": true,
+      "safe_stop": true
+    }
+  }
+}

@@ -1,16 +1,17 @@
 """
-agent_hud.py – Floating always-on-top overlay for the Vision Agent
-Shows live agent log on screen even when the browser is minimized.
+agent_hud.py – Floating always-on-top interactive Control Deck for the Vision Agent
+Provides live timeline visualization, log display, and real-time execution controls.
 """
 import threading
 import tkinter as tk
 from tkinter import font as tkfont
+from typing import Optional, Callable
 
 
 class AgentHUD:
-    """A small semi-transparent floating window that shows agent status."""
+    """A semi-transparent floating interactive control deck overlay."""
 
-    def __init__(self, stop_callback=None):
+    def __init__(self, stop_callback: Optional[Callable] = None):
         self._stop_callback = stop_callback
         self._root = None
         self._log_var = None
@@ -39,65 +40,79 @@ class AgentHUD:
     def push(self, line: str):
         with self._lock:
             self._pending_lines.append(line)
-            if len(self._pending_lines) > 12:
+            if len(self._pending_lines) > 20:
                 self._pending_lines.pop(0)
 
     def _run_tk(self):
         self._root = tk.Tk()
         root = self._root
 
-        root.title("Agent HUD")
+        root.title("FixMate Agent Control Deck")
         root.attributes("-topmost", True)
-        root.attributes("-alpha", 0.88)
-        root.overrideredirect(True)   # borderless
+        root.attributes("-alpha", 0.92)
+        root.overrideredirect(True)   # borderless window
 
         # Position: bottom-right corner
         sw = root.winfo_screenwidth()
         sh = root.winfo_screenheight()
-        w, h = 420, 280
+        w, h = 480, 320
         root.geometry(f"{w}x{h}+{sw - w - 20}+{sh - h - 60}")
-        root.configure(bg="#0d1117")
+        root.configure(bg="#F8FAFC", highlightbackground="#CBD5E1", highlightthickness=1)
 
         mono = tkfont.Font(family="JetBrains Mono", size=8) if "JetBrains Mono" in tkfont.families() \
                else tkfont.Font(family="Consolas", size=8)
 
         # Header bar (draggable)
-        header = tk.Frame(root, bg="#1a1f2e", height=28)
+        header = tk.Frame(root, bg="#FFFFFF", height=32)
         header.pack(fill="x")
-        tk.Label(header, text="⚡ FIXMATE VISION AGENT", fg="#00d4ff",
-                 bg="#1a1f2e", font=("Consolas", 9, "bold")).pack(side="left", padx=8, pady=4)
+        tk.Label(header, text="⚡ FIXMATE CONTROL CENTER", fg="#2563EB",
+                 bg="#FFFFFF", font=("Consolas", 9, "bold")).pack(side="left", padx=8, pady=4)
 
-        # Stop button
-        stop_btn = tk.Button(header, text="■ STOP", fg="#ff4444", bg="#1a1f2e",
-                             activebackground="#2a0000", activeforeground="#ff6666",
+        # Action Buttons Toolbar
+        toolbar = tk.Frame(header, bg="#FFFFFF")
+        toolbar.pack(side="right", padx=4)
+
+        btn_style = {"bg": "#EFF6FF", "fg": "#2563EB", "activebackground": "#DBEAFE", "relief": "flat", "bd": 0, "font": ("Consolas", 8, "bold"), "cursor": "hand2"}
+
+        pause_btn = tk.Button(toolbar, text="⏸ PAUSE", command=self._on_pause, **btn_style)
+        pause_btn.pack(side="left", padx=2, pady=4)
+
+        resume_btn = tk.Button(toolbar, text="▶ RESUME", command=self._on_resume, **btn_style)
+        resume_btn.pack(side="left", padx=2, pady=4)
+
+        skip_btn = tk.Button(toolbar, text="⏭ SKIP", command=self._on_skip, **btn_style)
+        skip_btn.pack(side="left", padx=2, pady=4)
+
+        stop_btn = tk.Button(toolbar, text="■ STOP", fg="#DC2626", bg="#FEF2F2",
+                             activebackground="#FEE2E2", activeforeground="#B91C1C",
                              relief="flat", bd=0, font=("Consolas", 8, "bold"),
                              command=self._on_stop, cursor="hand2")
-        stop_btn.pack(side="right", padx=8, pady=4)
+        stop_btn.pack(side="left", padx=4, pady=4)
 
-        # Log area
-        self._log_text = tk.Text(root, bg="#0d1117", fg="#c9d1d9",
+        # Log & Timeline Display Area
+        self._log_text = tk.Text(root, bg="#F8FAFC", fg="#0F172A",
                                  font=mono, bd=0, highlightthickness=0,
-                                 state="disabled", wrap="word", padx=6, pady=4)
+                                 state="disabled", wrap="word", padx=8, pady=6)
         self._log_text.pack(fill="both", expand=True)
 
-        # Tag colours
-        self._log_text.tag_config("action", foreground="#58d68d")
-        self._log_text.tag_config("think",  foreground="#f39c12")
-        self._log_text.tag_config("error",  foreground="#e74c3c")
-        self._log_text.tag_config("info",   foreground="#5dade2")
-        self._log_text.tag_config("dim",    foreground="#6e7681")
+        # Log Tag Styles
+        self._log_text.tag_config("action", foreground="#059669")
+        self._log_text.tag_config("think",  foreground="#D97706")
+        self._log_text.tag_config("error",  foreground="#DC2626")
+        self._log_text.tag_config("info",   foreground="#2563EB")
+        self._log_text.tag_config("dim",    foreground="#475569")
 
-        # Status bar
-        self._status_var = tk.StringVar(value="Initialising...")
+        # Status Bar
+        self._status_var = tk.StringVar(value="Agent Control Center Active")
         status_bar = tk.Label(root, textvariable=self._status_var,
-                              bg="#161b22", fg="#8b949e",
-                              font=("Consolas", 7), anchor="w", padx=6)
+                              bg="#F1F5F9", fg="#475569",
+                              font=("Consolas", 7), anchor="w", padx=8, pady=2)
         status_bar.pack(fill="x", side="bottom")
 
-        # Make header draggable
+        # Draggable Header Binding
         self._drag_x = self._drag_y = 0
-        header.bind("<ButtonPress-1>",   self._drag_start)
-        header.bind("<B1-Motion>",       self._drag_motion)
+        header.bind("<ButtonPress-1>", self._drag_start)
+        header.bind("<B1-Motion>", self._drag_motion)
 
         root.after(300, self._poll)
         root.mainloop()
@@ -111,7 +126,37 @@ class AgentHUD:
             y = self._root.winfo_y() + (e.y - self._drag_y)
             self._root.geometry(f"+{x}+{y}")
 
+    def _on_pause(self):
+        try:
+            from vision_agent import vision_agent
+            vision_agent.pause()
+            self.push("⏸️ Execution PAUSED via HUD Deck")
+        except Exception as e:
+            print(f"[HUD Error] Pause failed: {e}")
+
+    def _on_resume(self):
+        try:
+            from vision_agent import vision_agent
+            vision_agent.resume()
+            self.push("▶ Execution RESUMED via HUD Deck")
+        except Exception as e:
+            print(f"[HUD Error] Resume failed: {e}")
+
+    def _on_skip(self):
+        try:
+            from vision_agent import vision_agent
+            vision_agent.skip_step()
+            self.push("⏭️ Current step SKIPPED via HUD Deck")
+        except Exception as e:
+            print(f"[HUD Error] Skip failed: {e}")
+
     def _on_stop(self):
+        try:
+            from vision_agent import vision_agent
+            vision_agent.stop()
+            self.push("■ Execution STOPPED via HUD Deck")
+        except Exception as e:
+            print(f"[HUD Error] Stop failed: {e}")
         if self._stop_callback:
             try:
                 self._stop_callback()
@@ -132,17 +177,17 @@ class AgentHUD:
             tag = "dim"
             if any(k in line for k in ["→", "✅", "Clicked", "Typed", "Opened", "Pressed"]):
                 tag = "action"
-            elif "Thinking" in line or "⚡" in line:
+            elif "Thinking" in line or "⚡" in line or "Re-planning" in line:
                 tag = "think"
-            elif any(k in line for k in ["error", "Error", "❌", "⚠️"]):
+            elif any(k in line for k in ["error", "Error", "❌", "⚠️", "failed"]):
                 tag = "error"
-            elif any(k in line for k in ["✅ Groq", "PyWinAuto", "🚀", "UI tree", "👁️"]):
+            elif any(k in line for k in ["▶", "⏸️", "⏭️", "■", "🚀", "Control Center"]):
                 tag = "info"
             t.insert("end", line + "\n", tag)
         t.config(state="disabled")
 
-        self._status_var.set(f"Lines: {len(lines)}  |  Agent active")
-        self._root.after(500, self._poll)
+        self._status_var.set(f"Events: {len(lines)} | Status: Active | Ctrl Deck Online")
+        self._root.after(400, self._poll)
 
 
 # Singleton
