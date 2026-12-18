@@ -91,12 +91,6 @@ if not _secret:
 app.secret_key = _secret
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8MB max upload
 
-try:
-    from rca.routes import register_rca
-    register_rca(app)
-except Exception as _rca_err:
-    logging.warning(f"RCA module registration skipped: {_rca_err}")
-
 _GEMINI_MODEL = None
 _GEMINI_MODEL_NAME = None
 _GEMINI_MODEL_LOCK = threading.Lock()
@@ -819,23 +813,36 @@ def _analyze_issue_text(user_error: str, safety_toggle: bool) -> dict:
     provider = ProviderFactory.create()
     
     if not found:
-        app.logger.warning("ANALYZE: no semantic match, trying provider fallback")
-        matched_problem = "AI-generated (no database match)"
-        prompt = f"User error: '{user_error}'. System Context: {collect_system_info()}. Return JSON array of dicts with 'command' and 'description'."
+        app.logger.warning("ANALYZE: no semantic match, trying Gemini provider fallback")
+        matched_problem = "Gemini AI Diagnosis (no static KB match)"
+        prompt = (
+            f"User Windows error/problem: '{user_error}'. "
+            f"System Context: {collect_system_info()}. "
+            "Return ONLY a JSON array of 1-4 objects with keys 'command' and 'description' using safe Windows commands (no && or ;)."
+        )
         try:
-            solutions_raw = json.loads(provider.plan(prompt))
-        except:
+            from vision_core.problem.gemini_decision_engine import extract_json_payload
+            parsed = extract_json_payload(provider.plan(prompt))
+            solutions_raw = parsed if isinstance(parsed, list) else []
+            for s in solutions_raw:
+                if isinstance(s, dict):
+                    s.setdefault("source", "gemini")
+        except Exception as exc:
+            app.logger.warning("ANALYZE: Gemini fallback JSON parse failed: %s", exc)
             solutions_raw = []
     else:
         best, score = matches[0]
         matched_problem = (best.get("problem") or "").strip()
         solutions_raw = list(best.get("solutions", []))
         if safety_toggle and solutions_raw:
-            prompt = f"Verify these fixes for '{matched_problem}': {solutions_raw}. Return valid JSON array."
+            prompt = f"Verify these fixes for '{matched_problem}': {solutions_raw}. Return ONLY a valid JSON array."
             try:
-                verified = json.loads(provider.verify(prompt))
-                if verified: solutions_raw = verified
-            except: pass
+                from vision_core.problem.gemini_decision_engine import extract_json_payload
+                verified = extract_json_payload(provider.verify(prompt))
+                if isinstance(verified, list) and verified:
+                    solutions_raw = verified
+            except Exception as exc:
+                app.logger.warning("ANALYZE: safety verification parse failed: %s", exc)
 
     if not solutions_raw: return {"error": "No matching solution found", "status": 404}
     return {
@@ -955,16 +962,48 @@ def _handle_unified_request(user_input: str, safety_toggle: bool = False, execut
             "incident_id": incident_id,
         }, 200
 
-    # 4. PROBLEM_DIAGNOSIS -> CognitiveOrchestrator + allowlisted KB solutions
+    # 4. PROBLEM_DIAGNOSIS -> CognitiveOrchestrator + Gemini Problem Understanding & Decision Engine + KB
     cog_solutions = routed.get("solutions", [])
     kb_result = _analyze_issue_text(user_input, safety_toggle)
     kb_solutions_raw = kb_result.get("solutions_raw", []) if kb_result.get("status") == 200 else []
 
-    merged_raw = _merge_solutions(cog_solutions, kb_solutions_raw)
+    diag_summary = dict(routed.get("diagnostic_summary") or {})
+    gemini_decision_dict = None
+    gemini_cmds: List[dict] = []
+    try:
+        from vision_core.problem.gemini_decision_engine import GeminiProblemDecisionEngine
+        dec_engine = GeminiProblemDecisionEngine()
+        decision = dec_engine.analyze_and_decide(
+            user_input=user_input,
+            system_info=collect_system_info(),
+            evidence=diag_summary.get("evidence", []),
+        )
+        gemini_decision_dict = decision.to_dict()
+        gemini_cmds = list(decision.recommended_commands or [])
+        # Enrich diagnostic summary with Gemini's root cause, explanation, and movement decision
+        if decision.root_cause:
+            diag_summary["root_cause"] = decision.root_cause
+        if decision.explanation:
+            diag_summary["explanation"] = decision.explanation
+        diag_summary["confidence"] = decision.confidence
+        diag_summary["severity"] = decision.severity
+        diag_summary["decision_mode"] = decision.decision_mode
+        diag_summary["decision_rationale"] = decision.decision_rationale
+        diag_summary["movement_goal"] = decision.movement_goal
+        diag_summary["movement_steps"] = decision.movement_steps
+        diag_summary["gemini_used"] = decision.gemini_used
+    except Exception as dec_exc:
+        app.logger.warning("PROBLEM_DIAGNOSIS: Gemini decision engine error: %s", dec_exc)
+
+    merged_raw = _merge_solutions(gemini_cmds + cog_solutions, kb_solutions_raw)
     built_solutions = _build_solution_payload(merged_raw) if merged_raw else cog_solutions
 
-    diag_summary = routed.get("diagnostic_summary") or {}
-    problem_label = routed.get("problem") or kb_result.get("problem") or user_input
+    problem_label = (
+        (gemini_decision_dict.get("understood_problem") if gemini_decision_dict else None)
+        or routed.get("problem")
+        or kb_result.get("problem")
+        or user_input
+    )
     score = float(diag_summary.get("confidence") or (kb_result.get("score", 0.9) if kb_result.get("status") == 200 else 0.9))
 
     session["matched_issue"] = {
@@ -998,13 +1037,14 @@ def _handle_unified_request(user_input: str, safety_toggle: bool = False, execut
         "route_category": "PROBLEM_DIAGNOSIS",
         "classification": routed.get("classification", {}),
         "diagnostic_summary": diag_summary,
+        "gemini_decision": gemini_decision_dict,
         "analysis": routed.get("analysis"),
         "problem": problem_label,
         "confidence_display": confidence_label(score),
         "user_error": user_input,
         "solutions": built_solutions,
         "solution_count": len(built_solutions),
-        "match_source": "cognitive+semantic" if kb_solutions_raw else "cognitive_diagnostics",
+        "match_source": "gemini+cognitive+semantic" if (gemini_decision_dict and gemini_decision_dict.get("gemini_used")) else ("cognitive+semantic" if kb_solutions_raw else "cognitive_diagnostics"),
         "claude_used": bool(kb_result.get("claude_used", False)),
         "fallback_used": bool(kb_result.get("fallback_used", False)),
         "transparency": routed.get("transparency", {}),
@@ -1495,7 +1535,19 @@ def vision_freefall_preview():
     private_app = data.get("private_app")
     fake = data.get("fake")
     from vision_agent import vision_agent
-    result = vision_agent.freefall_preview(goal, private_app=private_app, fake=fake)
+    from vision_core.problem.gemini_decision_engine import GeminiProblemDecisionEngine
+    resolved = GeminiProblemDecisionEngine().resolve_visual_goal(goal, system_info=collect_system_info())
+    effective_goal = resolved["effective_goal"]
+    if resolved["was_problem"] and resolved.get("decision"):
+        dec = resolved["decision"]
+        vision_agent._append_log(
+            f"[Netra] [Gemini Decision] Problem understood -> Root Cause: {dec.get('root_cause')} | "
+            f"Mode: {dec.get('decision_mode')} | Movement Goal: {effective_goal}"
+        )
+    result = vision_agent.freefall_preview(effective_goal, private_app=private_app, fake=fake)
+    result["was_problem"] = resolved["was_problem"]
+    result["effective_goal"] = effective_goal
+    result["gemini_decision"] = resolved.get("decision")
     return jsonify(result), (200 if result.get("success") else 400)
 
 
@@ -1516,7 +1568,18 @@ def vision_freefall_execute():
     private_app = data.get("private_app")
     fake = data.get("fake")
     from vision_agent import vision_agent
-    result = vision_agent.freefall_execute(goal, mode=mode, private_app=private_app, fake=fake)
+    from vision_core.problem.gemini_decision_engine import GeminiProblemDecisionEngine
+    resolved = GeminiProblemDecisionEngine().resolve_visual_goal(goal, system_info=collect_system_info())
+    effective_goal = resolved["effective_goal"]
+    if resolved["was_problem"] and resolved.get("decision"):
+        dec = resolved["decision"]
+        vision_agent._append_log(
+            f"[Netra] [Gemini Decision] Executing decision-based movement ({dec.get('decision_mode')}): {effective_goal}"
+        )
+    result = vision_agent.freefall_execute(effective_goal, mode=mode, private_app=private_app, fake=fake)
+    result["was_problem"] = resolved["was_problem"]
+    result["effective_goal"] = effective_goal
+    result["gemini_decision"] = resolved.get("decision")
     return jsonify(result), (200 if result.get("success") else 400)
 
 
@@ -1691,6 +1754,21 @@ def autopilot_proposals_endpoint():
     return jsonify({"success": True, "proposals": get_autopilot_proposals()})
 
 
+# Register FIXMATE Admin Security Platform (Firewall Toggle + DLP + Encrypted Reports + Key Management)
+try:
+    from admin_security_api import create_admin_security_blueprint
+    app.register_blueprint(create_admin_security_blueprint())
+except Exception as _sec_exc:
+    app.logger.error("Failed to register Admin Security blueprint: %s", _sec_exc)
+
+# Register FIXMATE Unified WFP Firewall & Network Security API (/api/firewall/*)
+try:
+    from wfp_firewall_api import create_wfp_firewall_blueprint
+    app.register_blueprint(create_wfp_firewall_blueprint())
+except Exception as _wfp_exc:
+    app.logger.error("Failed to register WFP Firewall blueprint: %s", _wfp_exc)
+
+
 if __name__ == "__main__":
     # Elevate on Windows if not already admin.
     # Set AI_TS_NO_ELEVATE=1 to skip this (useful for dev terminals).
@@ -1730,8 +1808,4 @@ if __name__ == "__main__":
         app.logger.error(f"Failed to start autopilot: {e}")
 
     host = "0.0.0.0" if _env_flag("AI_TS_ALLOW_REMOTE", default=False) else "127.0.0.1"
-    try:
-        port = int(os.environ.get("AI_TS_PORT", "5050"))
-    except ValueError:
-        port = 5050
-    app.run(host=host, port=port, debug=debug_mode, use_reloader=use_reloader)
+    app.run(host=host, port=5050, debug=debug_mode, use_reloader=use_reloader)

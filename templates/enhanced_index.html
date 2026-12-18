@@ -2596,10 +2596,6 @@
                 </div>
             </div>
             <div class="cmd-right">
-                <a href="/rca" style="display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:8px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.14);color:#f59e0b;font-weight:700;font-size:12px;letter-spacing:0.6px;text-decoration:none;white-space:nowrap;" title="Open Deterministic Root Cause Analysis Dashboard">
-                    <i class="fas fa-project-diagram"></i>
-                    <span>Root Cause Analysis</span>
-                </a>
                 <div class="theme-toggle-bar" id="themeToggleBar" role="group" aria-label="Color theme">
                     <button type="button" class="theme-toggle-btn active" id="themeLightBtn" data-theme-choice="light"
                         onclick="setTheme('light')" aria-pressed="true" title="Switch to Light Theme">
@@ -2647,6 +2643,16 @@
                         id="vision-tab" onclick="switchTab('vision')">
                         <i class="fas fa-eye"></i>
                         Visual Agent
+                    </button>
+                    <button class="panel-tab" role="tab" aria-selected="false" aria-controls="security-panel"
+                        id="security-tab" onclick="switchTab('security')">
+                        <i class="fas fa-shield-halved"></i>
+                        Admin Security
+                    </button>
+                    <button class="panel-tab" role="tab" aria-selected="false" aria-controls="firewall-panel"
+                        id="firewall-tab" onclick="switchTab('firewall')">
+                        <i class="fas fa-network-wired"></i>
+                        WFP Firewall
                     </button>
                 </div>
 
@@ -2818,6 +2824,36 @@ Examples:
                             </div>
                             <div id="diag-explanation"
                                 style="font-size:0.84rem; color:var(--text-mid); margin-bottom:0.75rem;"></div>
+
+                            <!-- Gemini Decision-Based Movement Card -->
+                            <div id="geminiDecisionBox"
+                                style="display:none; margin-bottom:0.85rem; padding:0.75rem 0.9rem; border-radius:6px; background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--sky);">
+                                <div class="d-flex justify-between align-center mb-xs" style="gap:0.5rem; flex-wrap:wrap;">
+                                    <div style="font-family:var(--mono); font-size:0.7rem; font-weight:700; color:var(--sky); letter-spacing:0.06em;">
+                                        <i class="fas fa-brain"></i> GEMINI PROBLEM DECISION &amp; MOVEMENT PLAN
+                                    </div>
+                                    <div class="d-flex align-center gap-xs" style="flex-wrap:wrap;">
+                                        <span id="geminiDecisionModeBadge" class="sol-badge badge-gemini">HYBRID</span>
+                                        <span id="geminiSeverityBadge" class="sol-badge badge-groq">MEDIUM</span>
+                                    </div>
+                                </div>
+                                <div id="geminiDecisionRationale" style="font-size:0.8rem; color:var(--text-mid); margin-bottom:0.45rem;"></div>
+                                <div style="font-family:var(--mono); font-size:0.74rem; color:var(--text-hi); margin-bottom:0.45rem;">
+                                    <span style="color:var(--text-dim);">SYNTHESIZED MOVEMENT GOAL:</span>
+                                    <strong id="geminiMovementGoalText">—</strong>
+                                </div>
+                                <ol id="geminiMovementStepsList" style="margin:0 0 0.6rem 1.2rem; padding:0; font-family:var(--mono); font-size:0.72rem; color:var(--text-mid);"></ol>
+                                <div class="d-flex align-center gap-sm" style="flex-wrap:wrap;">
+                                    <button type="button" class="btn-primary-diag" id="launchNetraDecisionBtn"
+                                        onclick="launchNetraDecisionFix()" style="padding:0.42rem 0.95rem; font-size:0.76rem;">
+                                        <i class="fas fa-eye"></i> Launch Netra Decision-Based Fix
+                                    </button>
+                                    <span style="font-family:var(--mono); font-size:0.68rem; color:var(--text-dim);">
+                                        Opens Visual Agent pre-loaded with Gemini's movement plan for Preview &amp; Supervised Execution
+                                    </span>
+                                </div>
+                            </div>
+
                             <div
                                 style="font-family:var(--mono); font-size:0.65rem; font-weight:600; color:var(--text-dim); text-transform:uppercase;">
                                 Collected OS Probes:</div>
@@ -3166,11 +3202,11 @@ Examples:
                             <div class="d-flex justify-between align-center mb-xs" style="gap:0.5rem; flex-wrap:wrap;">
                                 <div class="section-label" style="margin-bottom:0;">
                                     <i class="fas fa-shield-halved" style="font-size:0.7rem; color:var(--sky);"></i>
-                                    Freefall Windows Visual Engine (Supervised)
+                                    Netra Windows Visual Engine (Supervised)
                                 </div>
                                 <span id="freefallStatusBadge"
                                     style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.2rem 0.6rem; border-radius:999px; background:#F1F5F9; border:1px solid #CBD5E1; color:#475569; font-family:var(--mono); font-size:0.68rem; font-weight:700;">
-                                    CHECKING FREEFALL...
+                                    CHECKING NETRA...
                                 </span>
                             </div>
                             <div class="d-flex align-center gap-sm" style="flex-wrap:wrap; margin-top:0.5rem;">
@@ -3233,6 +3269,277 @@ Examples:
                         <div class="ai-terminal" id="visionLog" style="height: 150px;">
                             <div style="color:var(--text-dim); font-style:italic;">// Waiting for agent to start...
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- ── ADMIN SECURITY TAB (Firewall Toggle + DLP + Alerts + Encrypted Reports + Keys) ── -->
+                    <div class="tab-pane" id="security-panel" role="tabpanel" aria-labelledby="security-tab">
+                        <style>
+                            .sec-subtabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; border-bottom:1px solid var(--border); padding-bottom:10px; }
+                            .sec-subtab-btn { padding:6px 12px; border-radius:6px; border:1px solid var(--border); background:var(--panel); color:var(--text-mid); font-size:0.78rem; font-weight:600; cursor:pointer; }
+                            .sec-subtab-btn.active { background:var(--amber); color:#fff; border-color:var(--amber); }
+                            .sec-card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:12px; }
+                            .sec-kpi { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:10px; }
+                            .sec-kpi-label { font-size:0.7rem; color:var(--text-dim); text-transform:uppercase; letter-spacing:0.04em; }
+                            .sec-kpi-val { font-size:0.95rem; font-weight:700; color:var(--text-hi); margin-top:2px; }
+                            .sec-table { width:100%; border-collapse:collapse; font-size:0.78rem; }
+                            .sec-table th, .sec-table td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--border); color:var(--text-hi); }
+                            .sec-table th { font-size:0.7rem; text-transform:uppercase; color:var(--text-dim); }
+                            .sec-badge { display:inline-block; padding:2px 7px; border-radius:999px; font-size:0.68rem; font-weight:700; }
+                            .sec-badge-allow { background:var(--jade-dim); color:var(--jade); }
+                            .sec-badge-alert, .sec-sev-medium, .sec-sev-low { background:var(--amber-dim); color:var(--amber); }
+                            .sec-badge-require_admin_approval, .sec-sev-high { background:rgba(245,158,11,0.16); color:#D97706; }
+                            .sec-badge-block, .sec-sev-critical { background:var(--crimson-dim); color:var(--crimson); }
+                            .sec-mini-btn { padding:3px 8px; border-radius:5px; border:1px solid var(--border); background:var(--surface); color:var(--text-hi); font-size:0.72rem; cursor:pointer; margin-right:4px; }
+                            .sec-mini-danger { border-color:var(--crimson); color:var(--crimson); }
+                            .sec-list-item { padding:8px; border-bottom:1px solid var(--border); }
+                            .sec-input { width:100%; padding:7px 9px; border-radius:6px; border:1px solid var(--border); background:var(--surface); color:var(--text-hi); font-size:0.8rem; }
+                        </style>
+
+                        <div class="sec-subtabs">
+                            <button class="sec-subtab-btn active" data-subtab="firewall" onclick="AdminSecurity.setSubTab('firewall')"><i class="fas fa-fire-flame-curved"></i> A. Firewall Protection</button>
+                            <button class="sec-subtab-btn" data-subtab="dlp" onclick="AdminSecurity.setSubTab('dlp')"><i class="fas fa-lock"></i> B. Data Protection (DLP)</button>
+                            <button class="sec-subtab-btn" data-subtab="alerts" onclick="AdminSecurity.setSubTab('alerts')"><i class="fas fa-bell"></i> C. Security Alerts</button>
+                            <button class="sec-subtab-btn" data-subtab="reports" onclick="AdminSecurity.setSubTab('reports')"><i class="fas fa-file-shield"></i> D. Secure Reports</button>
+                            <button class="sec-subtab-btn" data-subtab="keys" onclick="AdminSecurity.setSubTab('keys')"><i class="fas fa-key"></i> E. Official Keys</button>
+                        </div>
+
+                        <!-- A. Firewall Protection -->
+                        <div class="sec-subpane" id="sec-pane-firewall">
+                            <div class="sec-card">
+                                <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;">
+                                    <div>
+                                        <div class="section-label" style="margin-bottom:4px;">External Firewall Protection Control</div>
+                                        <div id="fwToggleStateLabel" style="font-size:0.8rem; color:var(--text-dim);">Checking verified live state...</div>
+                                    </div>
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <select id="fwSelectedApp" class="sec-input" style="width:auto;" onchange="AdminSecurity.loadFirewallStatus()">
+                                            <option value="simplewall">simplewall</option>
+                                            <option value="portmaster">Portmaster (Safing)</option>
+                                            <option value="cyberwall">CyberWall</option>
+                                        </select>
+                                        <button id="fwMainToggleBtn" onclick="AdminSecurity.toggleFirewall()" style="padding:10px 18px; border:none; border-radius:8px; color:#fff; font-weight:700; font-size:0.84rem; cursor:pointer; background:var(--crimson);">
+                                            <i class="fas fa-shield"></i> FIREWALL PROTECTION: OFF
+                                        </button>
+                                        <button class="sec-mini-btn" onclick="AdminSecurity.launchNativeFirewall()"><i class="fas fa-up-right-from-square"></i> Native UI</button>
+                                        <button class="sec-mini-btn" onclick="AdminSecurity.loadFirewallStatus()"><i class="fas fa-rotate"></i> Verify</button>
+                                    </div>
+                                </div>
+                                <div id="fwWarningsBox" style="display:none; margin-top:10px; padding:10px; border-radius:8px; background:var(--crimson-dim); color:var(--crimson); font-size:0.78rem;"></div>
+                                <div id="fwActionFeedback" style="margin-top:8px; font-size:0.78rem; color:var(--text-mid);"></div>
+                            </div>
+                            <div class="sec-card" id="fwHealthDetails"></div>
+                        </div>
+
+                        <!-- B. Data Protection (DLP) -->
+                        <div class="sec-subpane" id="sec-pane-dlp" style="display:none;">
+                            <div id="dlpKpiGrid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin-bottom:12px;"></div>
+                            <div class="sec-card">
+                                <div class="section-label">Local Outbound DLP Inspection (Zero External AI Upload)</div>
+                                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:8px;">
+                                    <input id="dlpTestApp" class="sec-input" placeholder="Application (e.g. chrome.exe)" value="chrome.exe">
+                                    <input id="dlpTestDest" class="sec-input" placeholder="Destination (e.g. paste.example.com)" value="paste.example.com">
+                                    <select id="dlpTestChan" class="sec-input">
+                                        <option value="browser_upload">browser_upload</option>
+                                        <option value="email_attachment">email_attachment</option>
+                                        <option value="cloud_sync">cloud_sync</option>
+                                        <option value="removable_media">removable_media</option>
+                                        <option value="file_share">file_share</option>
+                                    </select>
+                                </div>
+                                <textarea id="dlpTestSample" class="sec-input" rows="2" placeholder="Paste synthetic test text (e.g. NDA confidential contract or synthetic key) to test local classification & policy evaluation..."></textarea>
+                                <div style="margin-top:8px; display:flex; align-items:center; gap:10px;">
+                                    <button class="sec-subtab-btn active" onclick="AdminSecurity.runLocalDlpTest()">Run Local DLP Policy Check</button>
+                                    <span id="dlpTestOutput" style="font-size:0.76rem; color:var(--text-mid);"></span>
+                                </div>
+                            </div>
+                            <div class="sec-card">
+                                <div class="section-label">Monitored Outbound Transfers</div>
+                                <div style="overflow-x:auto;">
+                                    <table class="sec-table">
+                                        <thead><tr><th>Time</th><th>App</th><th>Destination</th><th>Channel</th><th>Classification</th><th>Decision</th><th>Action</th><th>Approval</th></tr></thead>
+                                        <tbody id="dlpTransfersBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="sec-card">
+                                <div class="section-label">Active DLP Policies</div>
+                                <div id="dlpPoliciesList"></div>
+                            </div>
+                        </div>
+
+                        <!-- C. Security Alerts -->
+                        <div class="sec-subpane" id="sec-pane-alerts" style="display:none;">
+                            <div class="sec-card">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                                    <div class="section-label" style="margin:0;">Centralized DLP Alert Center</div>
+                                    <div style="display:flex; gap:8px;">
+                                        <select id="alertSeverityFilter" class="sec-input" style="width:auto;" onchange="AdminSecurity.loadAlerts()">
+                                            <option value="">All Severities</option>
+                                            <option value="CRITICAL">CRITICAL</option>
+                                            <option value="HIGH">HIGH</option>
+                                            <option value="MEDIUM">MEDIUM</option>
+                                            <option value="LOW">LOW</option>
+                                        </select>
+                                        <a href="/api/admin/dlp/alerts/export.csv" class="sec-mini-btn" style="text-decoration:none; padding:6px 10px;"><i class="fas fa-download"></i> Export CSV</a>
+                                    </div>
+                                </div>
+                                <div style="overflow-x:auto;">
+                                    <table class="sec-table">
+                                        <thead><tr><th>Alert ID</th><th>Severity</th><th>Transfer</th><th>Category</th><th>Redacted Evidence</th><th>Status</th><th>Actions</th></tr></thead>
+                                        <tbody id="secAlertsBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- D. Secure Reports -->
+                        <div class="sec-subpane" id="sec-pane-reports" style="display:none;">
+                            <div class="sec-card">
+                                <div class="section-label">Generate &amp; Envelope-Encrypt Official Security Report</div>
+                                <div style="display:grid; grid-template-columns:2fr 1fr 2fr; gap:8px; margin-bottom:8px;">
+                                    <input id="reportTitleInput" class="sec-input" value="FIXMATE Official Security Report" placeholder="Report Title">
+                                    <select id="reportFormatSelect" class="sec-input">
+                                        <option value="JSON">Encrypted JSON</option>
+                                        <option value="PDF">Encrypted PDF</option>
+                                    </select>
+                                    <select id="reportRecipientSelect" class="sec-input" multiple size="2"></select>
+                                </div>
+                                <div style="display:flex; align-items:center; gap:10px;">
+                                    <button class="sec-subtab-btn active" onclick="AdminSecurity.generateEncryptedReport()"><i class="fas fa-lock"></i> Generate, Encrypt &amp; Sign Report</button>
+                                    <span id="reportActionFeedback" style="font-size:0.76rem; color:var(--text-mid);"></span>
+                                </div>
+                            </div>
+                            <div class="sec-card">
+                                <div class="section-label">Encrypted Report Archive (Zero Plaintext Stored)</div>
+                                <div style="overflow-x:auto;">
+                                    <table class="sec-table">
+                                        <thead><tr><th>Report UID</th><th>Title / Format</th><th>Authorized Officials</th><th>Ciphertext SHA-256</th><th>Actions</th></tr></thead>
+                                        <tbody id="secReportsBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- E. Official Key Management -->
+                        <div class="sec-subpane" id="sec-pane-keys" style="display:none;">
+                            <div class="sec-card">
+                                <div class="section-label">Register Authorized Official Public Key (Public PEM Only — Never Private Keys)</div>
+                                <div style="display:grid; grid-template-columns:1fr 1fr 120px; gap:8px; margin-bottom:8px;">
+                                    <input id="keyOfficialName" class="sec-input" placeholder="Official Full Name">
+                                    <input id="keyOfficialEmail" class="sec-input" placeholder="Official Email">
+                                    <input id="keyExpiryDays" class="sec-input" type="number" value="365" min="1" title="Expiry Days">
+                                </div>
+                                <textarea id="keyPublicPem" class="sec-input" rows="3" placeholder="-----BEGIN PUBLIC KEY-----&#10;...&#10;-----END PUBLIC KEY-----"></textarea>
+                                <div style="margin-top:8px; display:flex; align-items:center; gap:10px;">
+                                    <button class="sec-subtab-btn active" onclick="AdminSecurity.registerOfficialKey()"><i class="fas fa-key"></i> Register Public Key</button>
+                                    <span id="keyActionFeedback" style="font-size:0.76rem; color:var(--text-mid);"></span>
+                                </div>
+                            </div>
+                            <div class="sec-card">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                                    <div class="section-label" style="margin:0;">Official Public-Key Registry</div>
+                                    <div id="secAuditChainStatus" style="font-size:0.76rem;"></div>
+                                </div>
+                                <div style="overflow-x:auto;">
+                                    <table class="sec-table">
+                                        <thead><tr><th>Key ID</th><th>Official</th><th>SHA-256 Fingerprint</th><th>Status</th><th>Expires</th><th>Action</th></tr></thead>
+                                        <tbody id="secKeysBody"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ── UNIFIED WFP FIREWALL TAB (12 Integrated Sections) ── -->
+                    <div class="tab-pane" id="firewall-panel" role="tabpanel" aria-labelledby="firewall-tab">
+                        <div class="sec-subtabs">
+                            <button class="sec-subtab-btn wfp-nav-btn active" data-sec="overview" onclick="WfpFirewall.setSection('overview')">1. Overview</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="apps" onclick="WfpFirewall.setSection('apps')">2. Applications</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="rules" onclick="WfpFirewall.setSection('rules')">3. Rules</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="connections" onclick="WfpFirewall.setSection('connections')">4. Connections</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="blocked" onclick="WfpFirewall.setSection('blocked')">5. Blocked</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="allowed" onclick="WfpFirewall.setSection('allowed')">6. Allowed</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="dns" onclick="WfpFirewall.setSection('dns')">7. DNS Security</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="blocklists" onclick="WfpFirewall.setSection('blocklists')">8. Blocklists</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="history" onclick="WfpFirewall.setSection('history')">9. History</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="notifications" onclick="WfpFirewall.setSection('notifications')">10. Notifications</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="ai" onclick="WfpFirewall.setSection('ai')">11. AI Security</button>
+                            <button class="sec-subtab-btn wfp-nav-btn" data-sec="settings" onclick="WfpFirewall.setSection('settings')">12. Settings</button>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-overview">
+                            <div id="wfpOverviewGrid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-bottom:10px;"></div>
+                            <div class="sec-card"><div id="wfpOverviewNote" style="font-size:0.76rem; color:var(--text-dim);"></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-apps" style="display:none;">
+                            <div class="sec-card">
+                                <div style="display:flex; gap:8px; margin-bottom:8px;">
+                                    <input id="wfpAppSearch" class="sec-input" placeholder="Search applications or executable paths..." oninput="WfpFirewall.loadApps(false)">
+                                    <button class="sec-subtab-btn active" onclick="WfpFirewall.loadApps(true)">Scan Running Apps</button>
+                                </div>
+                                <div id="wfpAppFeedback" style="font-size:0.76rem; color:var(--text-mid); margin-bottom:6px;"></div>
+                                <div style="overflow-x:auto;"><table class="sec-table"><thead><tr><th>Application</th><th>Executable Path</th><th>PID</th><th>Policy</th><th>Control</th></tr></thead><tbody id="wfpAppsBody"></tbody></table></div>
+                            </div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-rules" style="display:none;">
+                            <div class="sec-card">
+                                <div class="section-label">Create FIXMATE WFP Rule (Dynamic Session Default)</div>
+                                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; margin-bottom:8px;">
+                                    <input id="wfpRuleName" class="sec-input" placeholder="Rule Name">
+                                    <input id="wfpRuleApp" class="sec-input" placeholder="Application (optional)">
+                                    <input id="wfpRuleExe" class="sec-input" placeholder="Executable Path (optional)">
+                                    <select id="wfpRuleDir" class="sec-input"><option value="OUTBOUND">OUTBOUND</option><option value="INBOUND">INBOUND</option></select>
+                                    <select id="wfpRuleProto" class="sec-input"><option value="ANY">ANY</option><option value="TCP">TCP</option><option value="UDP">UDP</option></select>
+                                    <input id="wfpRuleRemoteIp" class="sec-input" placeholder="Remote IP (* = any)" value="*">
+                                    <input id="wfpRuleRemotePort" class="sec-input" type="number" placeholder="Remote Port (0=any)" value="0">
+                                    <select id="wfpRuleAction" class="sec-input"><option value="ALLOW">ALLOW</option><option value="BLOCK">BLOCK</option></select>
+                                </div>
+                                <div style="display:flex; gap:8px; align-items:center;">
+                                    <button class="sec-subtab-btn active" onclick="WfpFirewall.createRule()">Create Rule</button>
+                                    <button class="sec-mini-btn" onclick="WfpFirewall.rollbackRules()">Rollback Policy</button>
+                                    <span id="wfpRuleFeedback" style="font-size:0.76rem; color:var(--text-mid);"></span>
+                                </div>
+                            </div>
+                            <div class="sec-card"><div style="overflow-x:auto;"><table class="sec-table"><thead><tr><th>Name</th><th>App</th><th>Scope</th><th>Remote</th><th>Action</th><th>WFP State</th><th>Delete</th></tr></thead><tbody id="wfpRulesBody"></tbody></table></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-connections" style="display:none;">
+                            <div class="sec-card"><button class="sec-mini-btn" onclick="WfpFirewall.loadConnections()">Refresh Live Connections</button><div style="overflow-x:auto; margin-top:8px;"><table class="sec-table"><thead><tr><th>App (PID)</th><th>Proto/Dir</th><th>Local</th><th>Remote</th><th>State</th><th>Decision Basis</th></tr></thead><tbody id="wfpConnsBody"></tbody></table></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-blocked" style="display:none;">
+                            <div class="sec-card"><div style="overflow-x:auto;"><table class="sec-table"><thead><tr><th>Time</th><th>App</th><th>Remote</th><th>Proto</th><th>Decision</th></tr></thead><tbody id="wfpBlockedBody"></tbody></table></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-allowed" style="display:none;">
+                            <div class="sec-card"><div style="overflow-x:auto;"><table class="sec-table"><thead><tr><th>Time</th><th>App</th><th>Remote</th><th>Proto</th><th>Decision</th></tr></thead><tbody id="wfpAllowedBody"></tbody></table></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-dns" style="display:none;">
+                            <div class="sec-card"><div id="wfpDnsNote" style="font-size:0.74rem; color:var(--text-dim); margin-bottom:8px;"></div><div style="overflow-x:auto;"><table class="sec-table"><thead><tr><th>Domain</th><th>Resolved IPs</th><th>Category</th><th>Matched Blocklist</th></tr></thead><tbody id="wfpDnsBody"></tbody></table></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-blocklists" style="display:none;">
+                            <div class="sec-card" id="wfpBlocklistsBox"></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-history" style="display:none;">
+                            <div class="sec-card"><a class="sec-mini-btn" href="/api/firewall/history/export.csv" style="text-decoration:none;">Export CSV</a><div style="overflow-x:auto; margin-top:8px;"><table class="sec-table"><thead><tr><th>Time</th><th>App</th><th>Proto/Dir</th><th>Remote</th><th>Decision</th></tr></thead><tbody id="wfpHistoryBody"></tbody></table></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-notifications" style="display:none;">
+                            <div class="sec-card" id="wfpNotifsBox"></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-ai" style="display:none;">
+                            <div class="sec-card"><button class="sec-subtab-btn active" onclick="WfpFirewall.runAiAnalysis()">Run AI Security Analysis (Recommend Only)</button><div id="wfpAiBox" style="margin-top:10px;"></div></div>
+                        </div>
+
+                        <div class="wfp-sec-pane" id="wfp-sec-settings" style="display:none;">
+                            <div class="sec-card" id="wfpSettingsBox"></div>
                         </div>
                     </div>
 
@@ -3493,6 +3800,34 @@ Examples:
             document.getElementById('diag-healthy').textContent = diag.is_healthy ? 'YES (Healthy)' : 'NO (Issue Detected)';
             document.getElementById('diag-explanation').textContent = diag.explanation || '';
 
+            // Populate Gemini Problem Understanding & Decision-Based Movement box
+            const decBox = document.getElementById('geminiDecisionBox');
+            if (decBox) {
+                if (diag.movement_goal || diag.decision_mode) {
+                    decBox.style.display = 'block';
+                    const modeEl = document.getElementById('geminiDecisionModeBadge');
+                    const sevEl = document.getElementById('geminiSeverityBadge');
+                    const ratEl = document.getElementById('geminiDecisionRationale');
+                    const goalEl = document.getElementById('geminiMovementGoalText');
+                    const stepsEl = document.getElementById('geminiMovementStepsList');
+                    const launchBtn = document.getElementById('launchNetraDecisionBtn');
+                    if (modeEl) modeEl.textContent = (diag.decision_mode || 'HYBRID') + (diag.gemini_used ? ' · GEMINI' : '');
+                    if (sevEl) sevEl.textContent = 'SEVERITY: ' + String(diag.severity || 'medium').toUpperCase();
+                    if (ratEl) ratEl.textContent = diag.decision_rationale || '';
+                    if (goalEl) goalEl.textContent = diag.movement_goal || '—';
+                    if (stepsEl) {
+                        const steps = Array.isArray(diag.movement_steps) ? diag.movement_steps : [];
+                        stepsEl.innerHTML = steps.map(s => `<li>${escapeHtml(s)}</li>`).join('');
+                        stepsEl.style.display = steps.length ? 'block' : 'none';
+                    }
+                    if (launchBtn) {
+                        launchBtn.dataset.movementGoal = diag.movement_goal || '';
+                    }
+                } else {
+                    decBox.style.display = 'none';
+                }
+            }
+
             const evList = document.getElementById('diag-evidence-list');
             if (evList) {
                 const evArr = Array.isArray(diag.evidence) ? diag.evidence : [];
@@ -3509,6 +3844,31 @@ Examples:
                     </div>`;
                     }).join('');
                 }
+            }
+        }
+
+        function launchNetraDecisionFix() {
+            const btn = document.getElementById('launchNetraDecisionBtn');
+            const goalText = (btn && btn.dataset.movementGoal)
+                || (document.getElementById('geminiMovementGoalText')?.textContent || '').trim();
+            if (!goalText || goalText === '—') {
+                showNotification('No Gemini movement goal available yet.', 'warning');
+                return;
+            }
+            switchTab('vision');
+            const goalInput = document.getElementById('visionGoal');
+            if (goalInput) {
+                goalInput.value = goalText;
+                goalInput.focus();
+            }
+            const modeSel = document.getElementById('freefallModeSelect');
+            if (modeSel) {
+                const liveOpt = Array.from(modeSel.options).find(o => o.value === 'live');
+                if (liveOpt) modeSel.value = 'live';
+            }
+            showNotification('Loaded Gemini decision-based movement goal into Netra Visual Agent. Running Preview Plan...', 'info');
+            if (typeof runFreefallPreview === 'function') {
+                runFreefallPreview();
             }
         }
 
@@ -3609,6 +3969,10 @@ Examples:
                 loadSystemInfo(true);
             } else if (tab === 'vision') {
                 checkVisionAgentState();
+            } else if (tab === 'security') {
+                if (window.AdminSecurity) window.AdminSecurity.refreshAll();
+            } else if (tab === 'firewall') {
+                if (window.WfpFirewall) WfpFirewall.loadOverview();
             }
         }
 
@@ -4932,14 +5296,17 @@ Examples:
                 }
                 const data = await res.json();
                 if (res.ok && data.success) {
-                    lastFreefallPreviewGoal = goal;
+                    lastFreefallPreviewGoal = data.effective_goal || goal;
                     const steps = data.details?.commands_ok ?? 0;
-                    textEl.innerHTML = `<strong>Dry-Run Preview Ready</strong> (${steps} planned step${steps === 1 ? '' : 's'}): ${escapeHtml(data.summary || 'Ready to execute')}`;
+                    const geminiPrefix = data.was_problem && data.effective_goal
+                        ? `<div style="margin-bottom:0.35rem; color:var(--sky);"><strong>Gemini Decision-Based Goal:</strong> ${escapeHtml(data.effective_goal)}</div>`
+                        : '';
+                    textEl.innerHTML = `${geminiPrefix}<strong>Dry-Run Preview Ready</strong> (${steps} planned step${steps === 1 ? '' : 's'}): ${escapeHtml(data.summary || 'Ready to execute')}`;
                     execBtn.disabled = false;
-                    showNotification('Freefall dry-run preview ready. Review and click Accept & Execute.', 'info');
+                    showNotification('Netra dry-run preview ready. Review and click Accept & Execute.', 'info');
                 } else {
                     textEl.innerHTML = `<span style="color:#DC2626;">Preview failed:</span> ${escapeHtml(data.summary || data.error || 'Unknown error')}`;
-                    showNotification('Freefall preview failed: ' + (data.summary || data.error || 'Error'), 'danger');
+                    showNotification('Netra preview failed: ' + (data.summary || data.error || 'Error'), 'danger');
                 }
                 pollVisionStatus();
                 refreshFreefallStatus();
@@ -5132,6 +5499,8 @@ Examples:
         </div>
     </div>
 
+    <script src="/static/js/admin_security.js"></script>
+    <script src="/static/js/wfp_firewall.js"></script>
 </body>
 
 </html>

@@ -69,9 +69,6 @@ class VisionAgentFacade:
             event_listener=self._on_agent_event,
         )
         self.freefall = FreefallBridge.get_instance()
-        from vision_core.problem.gemini_decision_engine import GeminiDecisionEngine
-        self.decision_engine = GeminiDecisionEngine(provider=self.provider)
-        self._decision_stop_event = threading.Event()
 
     def _on_agent_event(self, event: Dict[str, Any]):
         phase = event.get("phase", "INFO")
@@ -286,67 +283,25 @@ class VisionAgentFacade:
     def stop(self):
         self._append_log("Stopping Vision Agent...")
         self.running = False
-        self._decision_stop_event.set()
         self.freefall.stop_active_task()
         return self.manager.stop()
 
     def cancel(self):
         self._append_log("Cancelling workflow...")
         self.running = False
-        self._decision_stop_event.set()
         self.freefall.stop_active_task()
         return self.manager.cancel()
 
     def freefall_preview(self, goal: str, private_app: str = None, fake: bool = None) -> Dict[str, Any]:
-        """Understand problem/goal via real Gemini API, then run Freefall dry-run preview."""
+        """Run a Freefall dry-run preview and stream output into FixMate's status log."""
         self.goal = goal
-        self._append_log(f"[Freefall] Starting Gemini problem-understanding + dry-run preview: {goal}")
-        gemini_plan: Dict[str, Any] = {}
-        compiled_goal = goal
-        try:
-            gemini_plan = self.decision_engine.understand_and_plan(
-                goal,
-                include_screenshot=False,
-                log_callback=self._append_log,
-            )
-            compiled_goal = gemini_plan.get("freefall_compiled_goal") or goal
-        except Exception as exc:
-            self._append_log(f"[Gemini Planner] Fallback to raw instruction ({exc})")
-
-        # If H1 is a deterministic SAFE_FIX_COMMAND, we don't need Freefall dry-run to preview it
-        hyps = (gemini_plan or {}).get("hypotheses") or []
-        first_exec_type = str(hyps[0].get("execution_type", "")).upper() if hyps else ""
-        if first_exec_type == "SAFE_FIX_COMMAND":
-            steps_summary = " → ".join(
-                f"{h.get('id')}: {h.get('title')}" + (f" (`{h.get('fix_command')}`)" if h.get("fix_command") else "")
-                for h in hyps[:4]
-            )
-            summary = f"[{gemini_plan.get('input_type', 'PLAN')}] {gemini_plan.get('understood_problem', '')} | Plan: {steps_summary}"
-            return {"success": True, "summary": summary, "details": {"gemini_plan": gemini_plan, "mode": "hybrid-safe-fix"}}
-
+        self._append_log(f"[Freefall] Starting dry-run preview: {goal}")
         ok, summary, details = self.freefall.preview_plan(
-            instruction=compiled_goal,
+            instruction=goal,
             private_app=private_app,
             fake=fake,
             log_callback=self._append_log,
         )
-        details = dict(details or {})
-        if gemini_plan:
-            details["gemini_plan"] = gemini_plan
-            entry_target = (gemini_plan.get("initial_entry_action") or {}).get("target") or ""
-            prefix = f"[{gemini_plan.get('input_type', 'PLAN')}] {gemini_plan.get('understood_problem', '')}"
-            if entry_target:
-                prefix += f" | Entry: {entry_target}"
-            if not ok and hyps:
-                # Gemini produced a valid multi-hypothesis plan even though Freefall's dry-run
-                # couldn't see the target window yet (e.g. covered by FixMate UI).
-                steps_summary = " → ".join(f"{h.get('id')}: {h.get('title')}" for h in hyps[:4])
-                return {
-                    "success": True,
-                    "summary": f"{prefix} | Ready Plan: {steps_summary}",
-                    "details": details,
-                }
-            summary = f"{prefix} → {summary}"
         return {"success": ok, "summary": summary, "details": details}
 
     def freefall_execute(
@@ -356,19 +311,15 @@ class VisionAgentFacade:
         private_app: str = None,
         fake: bool = None,
     ) -> Dict[str, Any]:
-        """Execute a user-approved visual fix via Gemini Decision-Based Movement Loop + Freefall."""
+        """Execute a user-approved visual fix via Freefall."""
         self.goal = goal
         self.running = True
-        self._decision_stop_event.clear()
         try:
-            ok, summary, details = self.decision_engine.execute_decision_loop(
-                user_input=goal,
-                freefall_bridge=self.freefall,
-                mode=mode,
+            ok, summary, details = self.freefall.execute_supervised(
+                instruction=goal,
                 private_app=private_app,
+                mode=mode,
                 fake=fake,
-                max_steps=10,
-                stop_event=self._decision_stop_event,
                 log_callback=self._append_log,
             )
             return {"success": ok, "summary": summary, "details": details}

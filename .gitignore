@@ -9,13 +9,19 @@ build/
 
 # Environment
 .env
+**/.env
 .venv/
 venv/
 env/
 
 # Logs & runtime files
 *.log
+*.zip
 execution_log.json
+runs/
+.pytest_cache/
+.vibecheck/
+target/
 
 # Database files
 *.db
@@ -34,8 +40,3 @@ Thumbs.db
 .vscode/
 *.swp
 *~
-
-# Tauri Desktop build artifacts
-desktop/node_modules/
-desktop/src-tauri/target/
-desktop/src-tauri/gen/

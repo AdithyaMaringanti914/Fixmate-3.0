@@ -77,9 +77,13 @@ def init_db() -> None:
     finally:
         conn.close()
     try:
-        from rca.schema import init_rca_db, seed_default_components
-        init_rca_db(DB_PATH)
-        seed_default_components(DB_PATH)
+        from security_migrations import run_security_migrations
+        run_security_migrations(DB_PATH)
+    except Exception:
+        pass
+    try:
+        from wfp_firewall_migrations import run_wfp_firewall_migrations
+        run_wfp_firewall_migrations(DB_PATH)
     except Exception:
         pass
 

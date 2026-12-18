@@ -1,0 +1,77 @@
+{
+  "manifest_version": "1.0",
+  "generated_at": "2026-12-18",
+  "project": "FIXMATE Open-Source Windows Firewall Integration",
+  "git_backup_branch": "backup/pre-wfp-firewall-integration",
+  "upstream_repositories": [
+    {
+      "name": "simplewall",
+      "path": "third_party/simplewall",
+      "url": "https://github.com/henrypp/simplewall.git",
+      "branch": "master",
+      "commit_sha": "529f5b652b53a5ef61278650fd3277ddab3ef94a",
+      "license": "GPL-3.0",
+      "integration_mode": "reference_study_only",
+      "windows_versions": "Windows 7 SP1 / 8 / 10 / 11"
+    },
+    {
+      "name": "CyberWall",
+      "path": "third_party/CyberWall",
+      "url": "https://github.com/CyberGems/CyberWall.git",
+      "branch": "master",
+      "commit_sha": "099020069b180ad73dd38fb7f244fce70ad3736f",
+      "license": "GPL-3.0",
+      "integration_mode": "reference_study_only",
+      "windows_versions": "Windows 10 / 11"
+    },
+    {
+      "name": "libwfp",
+      "path": "third_party/libwfp",
+      "url": "https://github.com/mullvad/libwfp.git",
+      "branch": "master",
+      "commit_sha": "94415c7a85ea0ef728dedc6778457395185d8925",
+      "license": "MIT",
+      "note": "Depends on mullvad/windows-libraries (GPL-3.0)",
+      "integration_mode": "architecture_blueprint",
+      "windows_versions": "Windows 10 / 11"
+    },
+    {
+      "name": "windows-libraries",
+      "path": "third_party/windows-libraries",
+      "url": "https://github.com/mullvad/windows-libraries.git",
+      "branch": "master",
+      "commit_sha": "0267555ea4a8ae6bcfd59930ce454b8614510875",
+      "license": "GPL-3.0",
+      "integration_mode": "reference_study_only",
+      "windows_versions": "Windows 10 / 11"
+    },
+    {
+      "name": "WFPTool",
+      "path": "third_party/WFPTool",
+      "url": "https://github.com/imgen/WFPTool.git",
+      "branch": "master",
+      "commit_sha": "0465d787beb3e83ff6d7a8f7a40a9317b75a0f48",
+      "license": "MIT",
+      "integration_mode": "c_abi_reference",
+      "windows_versions": "Windows 7 / 8 / 10 / 11"
+    },
+    {
+      "name": "portmaster",
+      "path": "third_party/portmaster",
+      "url": "https://github.com/safing/portmaster.git",
+      "branch": "development",
+      "commit_sha": "f6d4471bbb13d886e4dcdcd01e38e94f25b4518f",
+      "license": "GPL-3.0",
+      "integration_mode": "reference_study_and_optional_external_api",
+      "windows_versions": "Windows 10 / 11"
+    }
+  ],
+  "fixmate_native_component": {
+    "name": "fixmate_wfp.dll",
+    "source_dir": "native_wfp/",
+    "compiler": "MSVC (Visual Studio 2022 Community, x64)",
+    "windows_sdk_libs": ["fwpuclnt.lib", "rpcrt4.lib", "ws2_32.lib", "advapi32.lib"],
+    "wfp_provider_guid": "{F1A7E001-4B8C-4D2E-9A11-7C3E8B5F0101}",
+    "wfp_sublayer_guid": "{F1A7E002-4B8C-4D2E-9A11-7C3E8B5F0102}"
+  }
+}
